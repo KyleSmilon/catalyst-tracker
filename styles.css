@@ -145,3 +145,6 @@ dialog.find { margin-top: 12vh; width: min(560px, calc(100vw - 32px)); } dialog.
 .scen { max-width: 860px; margin-top: 10px; } .scen th { text-align: right; } .scen tbody th { text-align: left; font-weight: 600; font-size: 14px; border-bottom: 1px solid #fff; white-space: nowrap; padding: 9px 0; } .scen td { border: 1px solid var(--ground); padding: 9px 12px; } .ours td { font-weight: 700; }
 .oacts { margin: 30px 0 14px; display: flex; flex-wrap: wrap; gap: 10px; } .oacts button { border: 1px solid var(--ink); padding: 9px 14px; } .oacts button:first-child { background: var(--ink); color: #fff; }
 @media (max-width: 720px) { .oform { grid-template-columns: 1fr 1fr; } .sliders { grid-template-columns: 1fr; gap: 14px; } }
+.pair.three { max-width: 420px; } .leg2 { font-size: 15px; font-weight: 600; margin-top: 8px; }
+.lesson { max-width: 860px; } .lesson p { margin: 6px 0 10px; } .lesson ol { margin: 0 0 14px; padding-left: 22px; } .lesson li { padding: 3px 0; } .lesson h3 { font-size: 17px; margin: 20px 0 4px; } .vs { max-width: 640px; margin: 6px 0 12px; } .vs td, .vs th { white-space: normal; } .vs td + td { font-weight: 600; }
+.solid { background: var(--ink); color: #fff; padding: 9px 14px; margin-top: 4px; } .kinds td { text-align: left; } .kinds td + td { padding-left: 24px; }
