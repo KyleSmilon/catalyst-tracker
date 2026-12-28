@@ -72,7 +72,7 @@ def date_ok(v):
 
 
 CHECKS = {"start": date_ok, "end": date_ok, "cashUntil": date_ok, "label": lambda v: text_ok(v, 40), "statedRunway": lambda v: text_ok(v, 40),
-          "certainty": lambda v: v in CERTAINTY, "result": lambda v: text_ok(v, 140), "title": lambda v: text_ok(v, 60),
+          "certainty": lambda v: v in CERTAINTY, "result": lambda v: text_ok(v, 140), "title": lambda v: text_ok(v, 80),
           "impact": lambda v: v in ("high", "medium", "low"), "good": lambda v: text_ok(v, 160), "bad": lambda v: text_ok(v, 160),
           "raised": lambda v: isinstance(v, dict) and set(v) == {"date", "amount", "note"} and date_ok(v["date"]) and type(v["amount"]) in (int, float)
           and 1e6 <= v["amount"] <= 1e11 and text_ok(v["note"], 160)}
