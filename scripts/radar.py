@@ -37,21 +37,21 @@ def retry(fn, n=4):
             time.sleep(5 * (a + 1))
 
 
-def universe():
+def universe(low=CAP_LOW, high=CAP_HIGH, floor=1, skip=SKIP, classes=False):
     rows = []
     for sector, names in Q("eq", ["region", "us"]).valid_values["industry"].items():
-        for ind in sorted(set(names) - SKIP):
+        for ind in sorted(set(names) - skip):
             off = 0
             while True:
                 q = Q("and", [Q("eq", ["region", "us"]), Q("is-in", ["exchange", "NMS", "NYQ", "NGM", "NCM", "ASE"]), Q("eq", ["industry", ind]),
-                              Q("btwn", ["intradaymarketcap", CAP_LOW, CAP_HIGH]), Q("gte", ["intradayprice", 1])])
+                              Q("btwn", ["intradaymarketcap", low, high]), Q("gte", ["intradayprice", floor])])
                 got = retry(lambda: yf.screen(q, offset=off, size=250, sortField="intradaymarketcap", sortAsc=False)).get("quotes", [])
                 rows += [{"t": x["symbol"], "name": x.get("longName") or x.get("shortName") or x["symbol"], "ind": ind, "sec": sector, "cap": x.get("marketCap"),
-                          "vol": x.get("averageDailyVolume3Month") or 0} for x in got if x.get("quoteType") == "EQUITY" and "-" not in x["symbol"]]
+                          "vol": x.get("averageDailyVolume3Month") or 0, "rating": x.get("averageAnalystRating"), "earn": x.get("earningsTimestampStart")} for x in got if x.get("quoteType") == "EQUITY" and (classes or "-" not in x["symbol"])]
                 off += 250
                 if len(got) < 250:
                     break
-    return pd.DataFrame(rows).dropna(subset=["cap"]).query("@CAP_LOW <= cap <= @CAP_HIGH").drop_duplicates("t")
+    return pd.DataFrame(rows).dropna(subset=["cap"]).query("@low <= cap <= @high").drop_duplicates("t")
 
 
 def prices(ts):
@@ -61,6 +61,14 @@ def prices(ts):
         c.append(d["Close"])
         v.append(d["Volume"])
         time.sleep(1)
+    got = pd.concat(c, axis=1)
+    lost = [t for t in ts if t not in got or got[t].notna().sum() == 0]  # a few fail at random, so ask again one at a time
+    if 0 < len(lost) <= 400:
+        time.sleep(5)
+        d = retry(lambda: yf.download([*lost, "SPY"], period="1y", auto_adjust=True, progress=False, threads=False))
+        back = [t for t in lost if d["Close"][t].notna().any()]
+        print("prices recovered for", len(back), "of", len(lost))
+        c, v = [x.drop(columns=back, errors="ignore") for x in c] + [d["Close"][back]], [x.drop(columns=back, errors="ignore") for x in v] + [d["Volume"][back]]
     c, v = pd.concat(c, axis=1), pd.concat(v, axis=1)
     c, v = c.loc[:, ~c.columns.duplicated()], v.loc[:, ~v.columns.duplicated()]
     ok = c["IWM"].notna()

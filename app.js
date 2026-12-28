@@ -3,7 +3,8 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const link = (url, text) => /^https:\/\//.test(url || '') ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>` : esc(text);
 const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch { } } };
-const S = { view: location.hash === '#radar' ? 'radar' : 'map', rOpen: null, open: null, sort: 'attention', dir: -1, live: {}, liveNote: '', lastVisit: store.get('chq.visit') || '' };
+const viewOf = () => stockFromHash() ? 'stock' : location.hash === '#radar' ? 'radar' : 'map';
+const S = { view: 'map', rOpen: null, open: null, sort: 'attention', dir: -1, live: {}, liveNote: '', lastVisit: store.get('chq.visit') || '' };
 let W, D, R = null, waiting = null;
 // Free, read-only Finnhub key. Public on purpose: if someone uses it up, replace it here with a new one.
 const SHARED_KEY = 'dcp8mnhr01qmk0luk4ggdcp8mnhr01qmk0luk4h0';
@@ -102,7 +103,7 @@ const ruler = document.createElement('canvas').getContext('2d');
 const textW = (s, bold) => { ruler.font = `${bold ? 600 : 400} 13px Archivo, Arial`; return ruler.measureText(s).width * .93; };
 function axis() {
   // Years first, then quarters wherever there is room.
-  const now = utc(todayStr()), at = (y, m) => X((Date.UTC(y, m, 1) - now) / DAY), marks = [[0, 'Today']], fits = x => x < TW - 14 && marks.every(([p]) => Math.abs(p - x) > (p ? 46 : 62));
+  const now = utc(todayStr()), at = (y, m) => X((Date.UTC(y, m, 1) - now) / DAY), marks = [[0, 'Today']], fits = x => x < TW - 14 && marks.every(([p]) => Math.abs(p - x) > (p ? 46 : 76));
   const y0 = now.getUTCFullYear(), try_ = (y, m, l) => { const n = (Date.UTC(y, m, 1) - now) / DAY, x = at(y, m); if (n > 0 && n <= SPAN && fits(x)) marks.push([x, l]); };
   for (let y = y0 + 1; y < y0 + 5; y++) try_(y, 0, String(y));
   for (let k = 1; k < 48; k++) { const d = new Date(Date.UTC(y0, now.getUTCMonth() + k, 1)), m = d.getUTCMonth(); if (m % 3 === 0 || k < 3) try_(d.getUTCFullYear(), m, d.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short' }) + (k < 3 && d.getUTCFullYear() !== y0 ? ' ' + d.getUTCFullYear() : '')); }
@@ -208,8 +209,8 @@ function render() {
   SPAN = Math.max(365, ...W.catalysts.filter(c => !c.result).map(c => daysTo(c.end)));
   const old = D.updatedAt && Date.now() - new Date(D.updatedAt) > 26 * 36e5, h = Object.entries(D.health || {});
   const focus = document.activeElement?.id, opened = [...app.querySelectorAll('details')].map(d => d.open), was = app.dataset.open;
-  app.innerHTML = `<header class="top"><nav><h1>${esc(W.title)}</h1><a href="#map" ${S.view === 'map' ? 'aria-current="page"' : ''}>Watchlist</a><a href="#radar" ${S.view === 'radar' ? 'aria-current="page"' : ''}>Radar</a><button id="terms">Terms</button></nav><p class="${old ? 'warn' : 'soft'}">${D.updatedAt ? `Data from ${ago(D.updatedAt)}` : 'No data yet'}${old ? '. The refresh job may have stopped, so check the Actions tab on GitHub' : ''}. ${S.liveNote ? esc(S.liveNote) + '. ' : ''}${waiting ? `<a class="flag" style="margin:0 6px 0 0" href="${esc(waiting.url)}" target="_blank" rel="noopener noreferrer">${waiting.n} suggested edit${waiting.n > 1 ? 's' : ''} to review</a> ` : ''}<button class="act" id="live">${liveKey() ? 'Live price settings' : 'Turn on live prices'}</button></p></header>
-    ${S.view === 'radar' ? radarView() : `<p class="lead">${lead()}</p><main>${map()}<div class="below">${changes()}${compare()}</div></main>`}
+  app.innerHTML = `<header class="top"><nav><h1>${esc(W.title)}</h1><a href="#map" ${S.view === 'map' ? 'aria-current="page"' : ''}>Watchlist</a><a href="#radar" ${S.view === 'radar' ? 'aria-current="page"' : ''}>Radar</a><button id="terms">Terms</button><button id="search">Search stocks</button></nav><p class="${old ? 'warn' : 'soft'}">${D.updatedAt ? `Data from ${ago(D.updatedAt)}` : 'No data yet'}${old ? '. The refresh job may have stopped, so check the Actions tab on GitHub' : ''}. ${S.liveNote ? esc(S.liveNote) + '. ' : ''}${waiting ? `<a class="flag" style="margin:0 6px 0 0" href="${esc(waiting.url)}" target="_blank" rel="noopener noreferrer">${waiting.n} suggested edit${waiting.n > 1 ? 's' : ''} to review</a> ` : ''}<button class="act" id="live">${liveKey() ? 'Live price settings' : 'Turn on live prices'}</button></p></header>
+    ${S.view === 'stock' ? stockView() : S.view === 'radar' ? radarView() : `<p class="lead">${lead()}</p><main>${map()}<div class="below">${changes()}${compare()}</div></main>`}
     <footer>${h.length ? `<p>${h.map(([n, x]) => /^SEC/.test(n) && x.failed && !x.lastOk ? `<span class="warn">${esc(n)}: off until a contact email is added (see the README).</span>` : x.failed ? `<span class="warn">${esc(n)}: ${x.ok ? `${x.failed} of ${x.ok + x.failed} failed` : 'not responding'}${x.lastOk ? `, last worked ${ago(x.lastOk)}` : ''}.</span>` : `${esc(n)}: working.`).join(' ')}</p>` : ''}<p>For research, not investment advice. Company targets often slip.</p></footer>`;
   annotate(app);
   app.dataset.open = S.open || '';
@@ -269,12 +270,12 @@ document.addEventListener('click', e => {
   else if (b.id === 'savekey') { store.set('chq.key', $('#key').value.trim()); $('#dlg').close(); S.liveNote = ''; S.live = {}; render(); pollLive(); }
   else if (b.id === 'dropkey') { store.set('chq.key', 'off'); S.live = {}; S.liveNote = ''; $('#dlg').close(); render(); }
 });
-addEventListener('hashchange', () => { S.view = location.hash === '#radar' ? 'radar' : 'map'; if (W) { render(); scrollTo(0, 0); } });
+addEventListener('hashchange', () => { S.view = viewOf(); if (!W) return; if (S.view === 'stock') loadStock(stockFromHash()); else render(); scrollTo(0, 0); });
 let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => W && render(), 120); });
 (async () => {
   try { await load(); } catch { $('#app').innerHTML = '<p class="empty">Could not load data/watchlist.json. Open this through GitHub Pages or a local server, not by double-clicking the file.</p>'; return; }
   try { await document.fonts.load('600 13px Archivo'); } catch { }
-  render(); pollLive(); checkWaiting();
+  S.view = viewOf(); if (S.view === 'stock') loadStock(stockFromHash()); else render(); pollLive(); checkWaiting();
   store.set('chq.visit', new Date().toISOString().slice(0, 19) + 'Z');
   setInterval(pollLive, 60e3);
   setInterval(async () => { if (document.hidden) return; try { await load(); render(); } catch { } }, 5 * 60e3);

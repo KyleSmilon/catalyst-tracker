@@ -6,7 +6,7 @@ const nameOf = t => R.names.find(n => n.t === t);
 const moveOf = t => median(t.tickers.map(nameOf).filter(Boolean).map(n => n.r3));
 const ranked = () => [...(R.trends || [])].sort((a, b) => (moveOf(b) ?? -9) - (moveOf(a) ?? -9));
 const trendOf = t => (R.trends || []).filter(x => x.tickers.includes(t));
-const shortName = n => n.name.replace(/,? (Inc|Corp|Corporation|Ltd|Limited|PLC|plc|Holdings?|Company|Co|N\.V|S\.A|LLC|L\.P)\b\.?,?.*$/i, '').trim() || n.name;
+const shortName = n => n.name.replace(/,? (Inc|Corp|Corporation|Ltd|Limited|PLC|plc|Holdings?|Company|Co|N\.V|S\.A|LLC|L\.P)\b\.?,?.*$/i, '').replace(/\s*[&,]$/, '').trim() || n.name;
 const pick = t => { const n = nameOf(t); return n ? `<button class="pick" data-name="${esc(t)}" data-jump="1">${esc(shortName(n))}</button>` : `<span>${esc(t)}</span>`; };
 
 function warnings(n) {
@@ -60,7 +60,7 @@ function nameDetail(n, w) {
       ${tr.length ? `<p>Part of: ${list(tr.map(t => esc(t.name)))}.</p>` : ''}${n.nextEarnings ? `<p>Next earnings: about ${shortDate(n.nextEarnings)}.</p>` : ''}
       ${e ? `<p class="soft">On the list since ${shortDate(e.date)} at ${price(e.price)}${e.days ? `. Against the small-cap index since: ${pct(e.now)}` : ''}.</p>` : ''}</div>
     <div><h3>Cautions</h3>${w.length ? `<ul class="ev-list">${w.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '<p>None of the automatic checks raised one. That is not a clean bill of health.</p>'}</div>
-    <div><h3>Read before deciding</h3>${n.filings?.length ? `<ul class="ev-list">${n.filings.map(f => `<li>${link(f.url, f.what)}<span class="soft">${esc(f.form)}, ${shortDate(f.date)}</span></li>`).join('')}</ul>` : ''}${more('Headlines this week', (n.news || []).map(x => [link(x.url, x.title), `${esc(x.source)}, ${ago(x.at)}`]), !n.filings?.length)}
+    <div><h3>Read before deciding</h3><p><a href="#stock/${esc(n.t)}">Full page for ${esc(n.t)}</a></p>${n.filings?.length ? `<ul class="ev-list">${n.filings.map(f => `<li>${link(f.url, f.what)}<span class="soft">${esc(f.form)}, ${shortDate(f.date)}</span></li>`).join('')}</ul>` : ''}${more('Headlines this week', (n.news || []).map(x => [link(x.url, x.title), `${esc(x.source)}, ${ago(x.at)}`]), !n.filings?.length)}
       ${n.news?.length || n.filings?.length ? '' : '<p>No recent filings or headlines found.</p>'}</div></div>`;
 }
 function record() {

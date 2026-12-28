@@ -1,0 +1,47 @@
+name: Refresh stock search
+
+on:
+  schedule:
+    - cron: "20 10 * * 2-6"   # before the US open, after the SEC republishes its bulk files overnight
+  workflow_dispatch:
+    inputs:
+      descriptions:
+        description: How many missing company descriptions to fetch
+        default: "700"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: stocks
+
+jobs:
+  stocks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q yfinance pandas numpy
+      - name: Bring back saved descriptions
+        run: |
+          mkdir -p "$RUNNER_TEMP/old"
+          if git fetch -q --depth 1 origin stock-data; then git show FETCH_HEAD:about.json > "$RUNNER_TEMP/old/about.json" || rm -f "$RUNNER_TEMP/old/about.json"; fi
+      - name: Prepare every stock
+        env:
+          SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+          ABOUT_PER_RUN: ${{ inputs.descriptions || '700' }}
+        run: python3 scripts/stocks.py
+      - name: Publish as a single commit
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          cd stockdata
+          git init -q -b stock-data
+          git config user.name "dashboard-bot"
+          git config user.email "dashboard-bot@users.noreply.github.com"
+          git add -A
+          git commit -qm "Stock data"
+          git push -q --force "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" stock-data

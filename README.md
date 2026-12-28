@@ -21,6 +21,10 @@ Runs once each weekday after the close. It screens about 2,000 US-listed compani
 
 Claude groups the companies into trends and describes what they sell. The filing counts come from SEC full-text search.
 
+## Stock search
+
+Press `/` or click "Search stocks". It covers companies on the main US exchanges worth at least $20M. A job runs before the market opens, Tuesday to Saturday, using Yahoo Finance and the SEC's nightly bulk files. It publishes one small file per group of tickers to the `stock-data` branch, replacing the last set so the repo does not grow. Price and headlines come live from Finnhub. Descriptions fill in over several nights.
+
 ## Put it online
 
 1. Create an empty **public** repo on GitHub named `catalyst-tracker`.
