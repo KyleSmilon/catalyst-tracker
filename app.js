@@ -5,6 +5,9 @@ const link = (url, text) => /^https:\/\//.test(url || '') ? `<a href="${esc(url)
 const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch { } } };
 const S = { tab: 'today', sector: 'all', showLow: false, live: {}, liveNote: '', lastVisit: store.get('chq.visit') || '' };
 let W, D;
+// Free, read-only Finnhub key. Public on purpose: if someone uses it up, replace it here with a new one.
+const SHARED_KEY = 'dcp8mnhr01qmk0luk4ggdcp8mnhr01qmk0luk4h0';
+const liveKey = () => { const k = store.get('chq.key'); return k === 'off' ? '' : k || SHARED_KEY; };
 
 const DAY = 864e5;
 const today = () => new Date(new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) + 'T00:00:00Z');
@@ -122,13 +125,13 @@ function openCompany(t) {
 function show(html, small) { const g = $('#dlg'); g.className = small ? 'small' : ''; g.innerHTML = html; if (!g.open) g.showModal(); g.scrollTop = 0; }
 
 function openLive() {
-  show(`<h2>Live prices</h2><p style="margin-top:10px">Prices normally update about twice an hour. For updates every minute, paste a free ${link('https://finnhub.io/register', 'Finnhub')} key.</p>
-    <p class="muted sm" style="margin-top:8px">The key is saved only in this browser and sent only to Finnhub.</p>
-    <label><span class="muted sm" hidden>Key</span><input type="password" id="key" aria-label="Finnhub key" autocomplete="off" value="${esc(store.get('chq.key') || '')}"></label>
-    <div class="act"><button class="btn main" id="savekey">Save</button>${store.get('chq.key') ? '<button class="btn" id="dropkey">Turn off</button>' : ''}<button class="btn" data-close>Cancel</button></div>`, true);
+  show(`<h2>Live prices</h2><p style="margin-top:10px">Prices normally update about twice an hour. Live prices update every minute through a shared key.</p>
+    <p class="muted sm" style="margin-top:8px">If they stop working, add your own free ${link('https://finnhub.io/register', 'Finnhub')} key. It is saved only in this browser.</p>
+    <label><span class="muted sm" hidden>Key</span><input type="password" id="key" aria-label="Finnhub key" autocomplete="off" placeholder="Your own key (optional)" value="${esc((store.get('chq.key') || '').replace(/^off$/, ''))}"></label>
+    <div class="act"><button class="btn main" id="savekey">${liveKey() ? 'Save' : 'Turn on'}</button>${liveKey() ? '<button class="btn" id="dropkey">Turn off</button>' : ''}<button class="btn" data-close>Cancel</button></div>`, true);
 }
 async function pollLive() {
-  const key = store.get('chq.key');
+  const key = liveKey();
   if (!key || document.hidden) return;
   const res = await Promise.all(W.companies.map(async c => {
     try {
@@ -137,7 +140,7 @@ async function pollLive() {
       const j = await r.json(); if (j.c > 0 && j.dp != null) S.live[c.ticker] = j; return 200;
     } catch { return 0; }
   }));
-  S.liveNote = res.includes(200) ? `Live prices as of ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : res.includes(401) || res.includes(403) ? 'Finnhub rejected the key' : 'Live prices unavailable, showing the last refresh';
+  S.liveNote = res.includes(200) ? `Live prices as of ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : res.includes(429) ? 'Live price limit reached, showing the last refresh' : res.includes(401) || res.includes(403) ? 'Finnhub rejected the key' : 'Live prices unavailable, showing the last refresh';
   if (!res.includes(200)) S.live = {};
   render();
 }
@@ -149,7 +152,7 @@ function render() {
   const h = Object.entries(D.health || {});
   const focus = document.activeElement?.id;
   $('#app').innerHTML = `<header class="top"><div><h1>${esc(W.title)}</h1><p class="${old ? 'warn' : 'muted'}">${status}${old ? '. The refresh job may have stopped, so check the Actions tab on GitHub' : ''}${S.liveNote ? ' · ' + S.liveNote : ''}</p></div>
-      <button class="btn" id="live">${store.get('chq.key') ? 'Live prices on' : 'Turn on live prices'}</button></header>
+      <button class="btn" id="live">${liveKey() ? 'Live prices on' : 'Turn on live prices'}</button></header>
     <div class="bar"><div class="tabs" role="tablist">${[['today', 'Today'], ['calendar', 'Calendar'], ['companies', 'Companies']].map(([k, l]) => `<button role="tab" id="t-${k}" aria-selected="${S.tab === k}" data-tab="${k}">${l}</button>`).join('')}</div>
       <div class="seg">${[['all', 'All'], ...Object.entries(W.sectors).map(([k, v]) => [k, v.label])].map(([k, l]) => `<button id="s-${esc(k)}" aria-pressed="${S.sector === k}" data-sector="${esc(k)}">${esc(l)}</button>`).join('')}</div></div>
     <main>${S.sector !== 'all' ? `<p class="muted" style="margin-bottom:18px">The question to answer: ${esc(W.sectors[S.sector].question)}</p>` : ''}${views[S.tab]()}</main>
@@ -174,7 +177,7 @@ document.addEventListener('click', e => {
   else if (b.id === 'low') { S.showLow = !S.showLow; render(); }
   else if (b.id === 'live') openLive();
   else if (b.id === 'savekey') { store.set('chq.key', $('#key').value.trim()); $('#dlg').close(); S.liveNote = ''; S.live = {}; render(); pollLive(); }
-  else if (b.id === 'dropkey') { store.set('chq.key', ''); S.live = {}; S.liveNote = ''; $('#dlg').close(); render(); }
+  else if (b.id === 'dropkey') { store.set('chq.key', 'off'); S.live = {}; S.liveNote = ''; $('#dlg').close(); render(); }
 });
 (async () => {
   try { await load(); } catch { $('#app').innerHTML = '<p class="loading">Could not load data/watchlist.json. Open this through GitHub Pages or a local server, not by double-clicking the file.</p>'; return; }

@@ -26,7 +26,7 @@ The SEC asks automated tools for a real contact email and refuses GitHub's no-re
 ## Optional extras
 
 - **Claude brief:** add a repo secret named `ANTHROPIC_API_KEY` (Settings > Secrets and variables > Actions). The job then writes a short read on what changed, at most once every 4 hours and only when there is a new medium or high alert.
-- **Live prices:** click "Turn on live prices" on the page and paste a free Finnhub key. It stays in your browser.
+- **Live prices:** on by default through a shared free Finnhub key (`SHARED_KEY` in `app.js`), which is public. Each open tab uses 10 of its 60 calls a minute. If it gets used up, make a new key at Finnhub and replace it there.
 
 ## What raises an alert
 
@@ -52,7 +52,7 @@ Catalyst dates were last checked on December 28, 2026.
 
 - GitHub can start scheduled jobs late, sometimes by hours.
 - Yahoo Finance and Google News have no official free API, so either can stop working. The page keeps the last good data and names the failed source at the bottom.
-- The repo and page are public. Do not put your positions or any keys in the files.
+- The repo and page are public. Do not put your positions or any paid or private keys in the files.
 
 ## Run it locally
 
