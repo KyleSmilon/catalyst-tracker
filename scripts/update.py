@@ -125,11 +125,12 @@ def implied_move(t, ticker, price, catalysts):
 # ---------- SEC ----------
 ITEMS = {"1.01": ("New major agreement", "medium"), "1.02": ("Major agreement ended", "medium"), "1.03": ("Bankruptcy", "high"),
          "2.01": ("Acquisition or sale completed", "medium"), "2.02": ("Results reported", "medium"), "2.05": ("Restructuring costs", "medium"),
-         "3.01": ("Delisting notice", "high"), "3.02": ("Private stock sale", "medium"), "4.01": ("Auditor changed", "medium"),
+         "3.01": ("Delisting notice", "high"), "3.02": ("New shares issued privately", "medium"), "4.01": ("Auditor changed", "medium"),
          "4.02": ("Past financials unreliable", "high"), "5.02": ("Executive or director change", "low"),
          "7.01": ("Investor update", "low"), "8.01": ("Other company news", "low")}
 FORMS = {"424B5": ("Stock or debt offering details", "high"), "S-3": ("Registered to sell securities", "medium"),
          "S-3ASR": ("Registered to sell securities", "medium"), "10-Q": ("Quarterly report", "medium"), "10-K": ("Annual report", "medium"),
+         "424B7": ("Holder registered shares to resell", "medium"),
          "SC 13D": ("Activist or large holder filing", "medium"), "SCHEDULE 13D": ("Activist or large holder filing", "medium")}
 
 
@@ -147,7 +148,7 @@ def parse_filings(sub, cik, dilution):
             what, sev = " + ".join(dict.fromkeys(x[0] for x in its[:2])), its[0][1]
         elif form in FORMS:
             what, sev = FORMS[form]
-            if form in ("424B5", "S-3", "S-3ASR") and not dilution:
+            if form in ("424B5", "424B7", "S-3", "S-3ASR") and not dilution:
                 continue
         else:
             continue
@@ -279,8 +280,11 @@ def build_alerts(cfg, cur, prev):
         for f in c.get("filings") or []:
             if f["severity"] != "low" and (TODAY - dt.date.fromisoformat(f["date"])).days <= 14:
                 why = {"424B5": "The company may be selling new shares, which dilutes current holders. Check whether it is stock or debt, and the price.",
+                       "424B7": "An existing holder can now sell these shares in the market. The company gets no money from those sales.",
                        "S-3": "This lets the company sell securities later. It is not a sale yet.",
                        "S-3ASR": "This lets the company sell securities later. It is not a sale yet."}.get(f["form"], f"Filed with the SEC as a {f['form']}. Open it for the details.")
+                if "New shares issued privately" in f["what"]:
+                    why = "The share count goes up. It may be a sale for cash, or payment for a deal or license, so open it to see which."
                 add("sec" + f["id"], tk, f["severity"], "Filing", f["what"], why, f["date"], f["url"])
         old = {t["id"]: t for t in p.get("trials") or []}
         for t in c.get("trials") or []:
@@ -439,6 +443,11 @@ def main():
             cur[tk]["cash"], cur[tk].setdefault("asOf", {})["cash"] = old["cash"], old["asOf"]["cash"]
         else:
             attempt("SEC financials", tk, "cash", lambda: parse_cash(get_json(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json", timeout=60)))
+        k, r = cur[tk].get("cash"), co.get("raised")
+        if k and r and r["date"] > k["asOf"] and k.get("note") != r["note"]:  # money raised after the last balance sheet
+            k["liquid"] += r["amount"]
+            k["note"] = r["note"]
+            k["runwayMonths"] = round(k["liquid"] / k["burn12m"] * 12) if k["burn12m"] > 0 else None
         attempt("Google News", tk, "news", lambda: fetch_news(co["newsQuery"]))
         if co["trials"]:
             attempt("ClinicalTrials.gov", tk, "trials", lambda: fetch_trials(co["trials"]))

@@ -113,7 +113,7 @@ function openCompany(t) {
     <dl class="facts">${fact('Price', q ? `$${q.price.toFixed(2)} ${pct(q.day)}` : '–')}${fact('52-week range', m.low52 ? `$${m.low52} to $${m.high52}` : '–')}${fact('Company value', usd(m.marketCap))}
       ${fact('Cash and investments', k ? usd(k.liquid) : '–')}${fact('Cash used, past 12 months', k ? (k.burn12m > 0 ? usd(k.burn12m) : 'None') : '–')}${fact('Cash lasts, estimate', k && !k.investmentsFound && k.burn12m > 0 ? 'Not clear from filing' : k ? runway(t) : '–')}${c.statedRunway ? fact('Cash lasts, company says', esc(c.statedRunway)) : ''}</dl>
     ${spark(m.spark, 620, 90).replace('width="620"', 'width="100%" preserveAspectRatio="none"')}
-    ${k ? `<p class="muted sm">Cash figures come from the ${shortDate(k.asOf)} balance sheet. The estimate divides cash by the past year's spending, so it misses later fundraising and spending changes.</p>` : ''}
+    ${k ? `<p class="muted sm">Cash figures come from the ${shortDate(k.asOf)} balance sheet. The estimate divides cash by the past year's spending, so it misses later changes in spending or funding.${k.note ? ' ' + esc(k.note) : ''}</p>` : ''}
     ${al.length ? `<h3>Alerts</h3><ul class="list">${al.map(a => alertRow(a, true)).join('')}</ul>` : ''}
     ${sect('SEC filings', (d.filings || []).slice(0, 8).map(f => `<li>${link(f.url, f.what)} <span class="muted sm">${esc(f.form)}, ${shortDate(f.date)}</span></li>`))}
     ${sect('Clinical trials', (d.trials || []).map(x => `<li>${link('https://clinicaltrials.gov/study/' + x.id, x.title)}<div class="muted sm">${esc(x.status.replace(/_/g, ' ').toLowerCase())}${x.primaryDone ? `, main results date ${esc(x.primaryDone)}` : ''}${x.enrollment ? `, ${x.enrollment} people` : ''}</div></li>`))}
