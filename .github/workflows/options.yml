@@ -3,7 +3,13 @@ name: Refresh options
 on:
   schedule:
     - cron: "12,42 14-21 * * 1-5"   # twice an hour in US market hours; runs after the close keep the last good set
-  workflow_dispatch: {}
+    - cron: "25 15 * * 1-5"         # once a day, the wide run with the most traded stocks
+  workflow_dispatch:
+    inputs:
+      wide:
+        description: Include the most traded stocks
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -14,14 +20,20 @@ concurrency:
 jobs:
   options:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -q yfinance pandas numpy
-      - run: python3 scripts/options.py
+      - name: Bring back the last set
+        run: |
+          mkdir -p optionsdata
+          if git fetch -q --depth 1 origin options-data; then git archive FETCH_HEAD | tar x -C optionsdata; fi
+      - env:
+          WIDE: ${{ (inputs.wide || github.event.schedule == '25 15 * * 1-5') && '1' || '0' }}
+        run: python3 scripts/options.py
       - name: Publish as a single commit
         env:
           TOKEN: ${{ github.token }}
