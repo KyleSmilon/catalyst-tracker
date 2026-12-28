@@ -54,7 +54,7 @@ jobs:
           git switch "$BASE"
           if ! gh pr create --base "$BASE" --head "$branch" --title "$title" --body-file out/body.md; then
             # Creating pull requests is off in the repo settings, so send a link that opens one.
-            { echo "**[Review and accept these edits]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$BASE...$branch?expand=1)**"; echo; cat out/body.md; } > out/issue.md
+            { echo "**[Review and accept these edits]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$BASE...$branch?expand=1)**"; echo; echo "Close this issue once you have decided."; echo; cat out/body.md; } > out/issue.md
             gh issue create --title "$title" --body-file out/issue.md
           fi
       - name: Commit changes
