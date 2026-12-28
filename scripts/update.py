@@ -381,6 +381,14 @@ Include 1 to 5 items, most important first. Every item needs at least one alertI
 """
 
 
+def ask_claude(prompt, key, model):
+    body = json.dumps({"model": model, "max_tokens": 8000, "messages": [{"role": "user", "content": prompt}]}).encode()
+    r = get_json("https://api.anthropic.com/v1/messages", data=body, timeout=180,
+                 headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
+    text = "".join(b.get("text", "") for b in r["content"])
+    return json.loads(text[text.index("{"):text.rindex("}") + 1])
+
+
 def ai_brief(cfg, cur, alerts, key):
     cut = iso(NOW - dt.timedelta(days=4))
     recent = [{k: a[k] for k in ("id", "ticker", "severity", "kind", "title", "why", "date")} for a in alerts if a["firstSeen"] >= cut][:40]
@@ -392,11 +400,7 @@ def ai_brief(cfg, cur, alerts, key):
          "cash": cur.get(co["ticker"], {}).get("cash"), "headlines": [n["title"] for n in (cur.get(co["ticker"], {}).get("news") or [])[:5]]}
         for co in cfg["companies"]], "calendar": [c for c in cfg["catalysts"] if c["end"] <= (TODAY + dt.timedelta(days=120)).isoformat()]}
     model = cfg["settings"]["aiModel"]
-    body = json.dumps({"model": model, "max_tokens": 6000, "messages": [{"role": "user", "content": PROMPT + json.dumps(facts)}]}).encode()
-    r = get_json("https://api.anthropic.com/v1/messages", data=body, timeout=120,
-                 headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
-    text = "".join(b.get("text", "") for b in r["content"])
-    return clean_brief(json.loads(text[text.index("{"):text.rindex("}") + 1]), {a["id"] for a in recent}, {c["ticker"] for c in cfg["companies"]}, model)
+    return clean_brief(ask_claude(PROMPT + json.dumps(facts), key, model), {a["id"] for a in recent}, {c["ticker"] for c in cfg["companies"]}, model)
 
 
 def clean_brief(b, ids, tickers, model):
@@ -463,7 +467,7 @@ def main():
 
     alerts, fresh = merge_alerts(prev.get("alerts", []), build_alerts(cfg, cur, pc))
     out = {"updatedAt": iso(), "health": health, "companies": cur, "alerts": alerts, "attention": rank_companies(cfg, alerts),
-           "brief": prev.get("brief"), "briefError": None, "aiOn": False}
+           "reviewed": prev.get("reviewed", []), "suggested": prev.get("suggested", []), "brief": prev.get("brief"), "briefError": None, "aiOn": False}
     key = os.environ.get("ANTHROPIC_API_KEY")
     if key:
         out["aiOn"] = True

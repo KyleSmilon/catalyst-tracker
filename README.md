@@ -33,7 +33,10 @@ The SEC asks automated tools for a real contact email and refuses GitHub's no-re
 
 ## Optional extras
 
-- **Claude brief:** add a repo secret named `ANTHROPIC_API_KEY` (Settings > Secrets and variables > Actions). The job then writes a short read on what changed, at most once every 4 hours and only when there is a new medium or high alert.
+- **Claude:** add a repo secret named `ANTHROPIC_API_KEY` (Settings > Secrets and variables > Actions). The job then does two things:
+  - writes a short read on what changed, at most once every 4 hours and only when there is a new medium or high alert;
+  - reads each new company filing and multi-outlet news alert, and suggests edits to event dates, outcomes and cash guidance. Each set of edits arrives as a pull request. Merge it to accept, or close it to reject. Nothing changes until you merge.
+- **Let the job open pull requests:** Settings > Actions > General > Workflow permissions, tick "Allow GitHub Actions to create and approve pull requests". Without it, suggestions arrive as an issue with a link that opens the pull request.
 - **Live prices:** on by default through a shared free Finnhub key (`SHARED_KEY` in `app.js`), which is public. Each open tab uses 10 of its 60 calls a minute. If it gets used up, make a new key at Finnhub and replace it there.
 
 ## What raises an alert
