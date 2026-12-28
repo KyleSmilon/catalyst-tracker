@@ -1,0 +1,60 @@
+# Catalyst HQ
+
+A self-updating tracker for gene-editing and quantum stocks. Plain HTML, CSS and JS, with a scheduled GitHub job that refreshes the data. For research, not investment advice.
+
+## Put it online
+
+1. Create an empty **public** repo on GitHub named `catalyst-tracker`.
+2. From this folder:
+
+   ```bash
+   git init -b main
+   git add .
+   git commit -m "Catalyst HQ"
+   git remote add origin https://github.com/kylesmilon/catalyst-tracker.git
+   git push -u origin main
+   ```
+3. In the repo: **Settings > Pages**, deploy from branch `main`, folder `/ (root)`.
+4. **Actions > Refresh tracker > Run workflow** to load the first data.
+
+The page will be at https://kylesmilon.github.io/catalyst-tracker/.
+
+## Optional extras
+
+- **Claude brief:** add a repo secret named `ANTHROPIC_API_KEY` (Settings > Secrets and variables > Actions). The job then writes a short read on what changed, at most once every 4 hours and only when there is a new medium or high alert.
+- **Live prices:** click "Turn on live prices" on the page and paste a free Finnhub key. It stays in your browser.
+- **SEC contact:** the SEC asks automated tools to give a contact email. The job uses your GitHub no-reply address. To use another, add a repo variable named `SEC_CONTACT`.
+
+## What raises an alert
+
+| Kind | Rule |
+| --- | --- |
+| Price | A move of at least 2x the normal daily move and 3%. High at 3x and 7%. |
+| Volume | At least 2.5x the 20-day average |
+| Filing | SEC filings that matter: share sales, deals, results, delisting notices |
+| Trial | A ClinicalTrials.gov status or main results date changes |
+| News | Two or more outlets report the same kind of event within 3 days |
+| Cash | Under 18 months at the past year's spending. High under 12. |
+| Calendar | A dated event is 30, 14, 7 or 1 day away, or has passed with no result |
+
+New high alerts also open a GitHub issue, which GitHub can email to you. To stop that, set `githubIssueAlerts` to `false` in `data/watchlist.json`.
+
+## Edit it
+
+Everything you maintain is in `data/watchlist.json`: companies, theses and dates. When an event happens, change its `result` from `null` to a short note, such as `"Approved"`, and it leaves the calendar. Do not edit `data/latest.json`, because the job rewrites it.
+
+Catalyst dates were last checked on December 28, 2026.
+
+## Limits
+
+- GitHub can start scheduled jobs late, sometimes by hours.
+- Yahoo Finance and Google News have no official free API, so either can stop working. The page keeps the last good data and names the failed source at the bottom.
+- The repo and page are public. Do not put your positions or any keys in the files.
+
+## Run it locally
+
+```bash
+pip install yfinance
+python3 scripts/update.py
+python3 -m http.server 5173   # then open http://localhost:5173
+```

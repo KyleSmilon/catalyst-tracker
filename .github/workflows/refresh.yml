@@ -1,0 +1,45 @@
+name: Refresh tracker
+
+on:
+  schedule:
+    - cron: "7,37 13-21 * * 1-5"   # twice an hour on weekdays, covering US market hours all year
+    - cron: "23 1,11 * * *"        # evening and early morning, every day
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: refresh
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q yfinance
+      - name: Fetch data and build alerts
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          SEC_CONTACT: ${{ vars.SEC_CONTACT || format('{0}@users.noreply.github.com', github.repository_owner) }}
+        run: python3 scripts/update.py
+      - name: Commit changes
+        run: |
+          git config user.name "dashboard-bot"
+          git config user.email "dashboard-bot@users.noreply.github.com"
+          git add data/latest.json
+          git diff --cached --quiet || git commit -m "Refresh tracker data"
+          git pull --rebase
+          git push
+      - name: Open an issue for new high alerts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -f new_alerts.md ]; then
+            gh issue create --title "New high alerts, $(date -u +'%b %d %H:%M UTC')" --body-file new_alerts.md
+          fi
