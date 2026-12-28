@@ -36,6 +36,13 @@ certainty is one of: confirmed, company target, company estimate, unconfirmed.
 """
 
 
+_WHY = dict(sourceId=u.STR, quote=u.STR, why=u.STR)
+SHAPE = u.obj(edits=u.many({"anyOf": [
+    u.obj(type=u.one_of("event"), id=u.STR, set=u.obj(("start", "end", "label", "certainty", "result"), start=u.STR, end=u.STR, label=u.STR, certainty=u.one_of(*CERTAINTY), result=u.STR), **_WHY),
+    u.obj(type=u.one_of("newEvent"), event=u.obj(title=u.STR, start=u.STR, end=u.STR, label=u.STR, certainty=u.one_of(*CERTAINTY), impact=u.one_of("high", "medium", "low"), good=u.STR, bad=u.STR), **_WHY),
+    u.obj(type=u.one_of("cash"), set=u.obj(("statedRunway", "cashUntil", "raised"), statedRunway=u.STR, cashUntil=u.STR, raised=u.obj(date=u.STR, amount=u.NUM, note=u.STR)), **_WHY)]}))
+
+
 def sources_for(tk, d, alerts, reviewed):
     out = []
     recent = [f for f in d.get("filings") or [] if f["form"].startswith("8-K") and f["id"] not in reviewed
@@ -65,7 +72,7 @@ def date_ok(v):
 
 
 CHECKS = {"start": date_ok, "end": date_ok, "cashUntil": date_ok, "label": lambda v: text_ok(v, 40), "statedRunway": lambda v: text_ok(v, 40),
-          "certainty": lambda v: v in CERTAINTY, "result": lambda v: text_ok(v, 140), "title": lambda v: text_ok(v, 60),
+          "certainty": lambda v: v in CERTAINTY, "result": lambda v: text_ok(v, 140), "title": lambda v: text_ok(v, 80),
           "impact": lambda v: v in ("high", "medium", "low"), "good": lambda v: text_ok(v, 160), "bad": lambda v: text_ok(v, 160),
           "raised": lambda v: isinstance(v, dict) and set(v) == {"date", "amount", "note"} and date_ok(v["date"]) and type(v["amount"]) in (int, float)
           and 1e6 <= v["amount"] <= 1e11 and text_ok(v["note"], 160)}
@@ -163,7 +170,7 @@ def main():
             ask = {"today": u.TODAY.isoformat(), "company": {k: co.get(k) for k in ("ticker", "name", "statedRunway", "cashUntil", "raised")},
                    "balanceSheetDate": (d.get("cash") or {}).get("asOf"), "events": [c for c in cfg["catalysts"] if c["ticker"] == tk and not c.get("result")],
                    "alreadySuggested": [p["text"] for p in past if p["ticker"] == tk], "sources": [{k: s[k] for k in ("id", "kind", "name", "date", "text")} for s in sources]}
-            edits = u.ask_claude(PROMPT + json.dumps(ask), key, cfg["settings"]["aiModel"]).get("edits", [])
+            edits = u.ask_claude(PROMPT + json.dumps(ask), key, cfg["settings"]["aiModel"], SHAPE).get("edits", [])
             by, kept = {s["id"]: s for s in sources}, 0
             for e in edits[:6]:
                 try:
