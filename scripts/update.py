@@ -399,10 +399,15 @@ Include 1 to 5 items, most important first. Every item needs at least one alertI
 
 def ask_claude(prompt, key, model):
     body = json.dumps({"model": model, "max_tokens": 8000, "messages": [{"role": "user", "content": prompt}]}).encode()
-    r = get_json("https://api.anthropic.com/v1/messages", data=body, timeout=180,
-                 headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
-    text = "".join(b.get("text", "") for b in r["content"])
-    return json.loads(text[text.index("{"):text.rindex("}") + 1])
+    for attempt in range(3):  # now and then the reply is not valid JSON, so ask again
+        r = get_json("https://api.anthropic.com/v1/messages", data=body, timeout=180,
+                     headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
+        text = "".join(b.get("text", "") for b in r["content"])
+        try:
+            return json.loads(text[text.index("{"):text.rindex("}") + 1])
+        except ValueError:
+            if attempt == 2:
+                raise
 
 
 def ai_brief(cfg, cur, alerts, key):
