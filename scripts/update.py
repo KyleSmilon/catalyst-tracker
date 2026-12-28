@@ -397,16 +397,36 @@ Include 1 to 5 items, most important first. Every item needs at least one alertI
 """
 
 
-def ask_claude(prompt, key, model):
-    body = json.dumps({"model": model, "max_tokens": 8000, "messages": [{"role": "user", "content": prompt}]}).encode()
-    for attempt in range(3):  # now and then the reply is not valid JSON, so ask again
+STR, NUM = {"type": "string"}, {"type": "number"}
+
+
+def one_of(*v):
+    return {"type": "string", "enum": list(v)}
+
+
+def many(x):
+    return {"type": "array", "items": x}
+
+
+def obj(optional=(), **props):
+    return {"type": "object", "properties": props, "required": [k for k in props if k not in optional], "additionalProperties": False}
+
+
+BRIEF_SHAPE = obj(headline=STR, summary=STR, items=many(obj(ticker=STR, read=STR, thesis=one_of("supports", "weakens", "unclear"), watch=STR, alertIds=many(STR))))
+
+
+def ask_claude(prompt, key, model, shape):
+    """The schema makes the API return valid JSON in that shape."""
+    body = json.dumps({"model": model, "max_tokens": 10000, "messages": [{"role": "user", "content": prompt}],
+                       "output_config": {"format": {"type": "json_schema", "schema": shape}}}).encode()
+    for attempt in range(2):  # a reply can still be cut off, so ask once more
         r = get_json("https://api.anthropic.com/v1/messages", data=body, timeout=180,
                      headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
         text = "".join(b.get("text", "") for b in r["content"])
         try:
             return json.loads(text[text.index("{"):text.rindex("}") + 1])
         except ValueError:
-            if attempt == 2:
+            if attempt:
                 raise
 
 
@@ -427,7 +447,7 @@ def ai_brief(cfg, cur, alerts, key):
         except Exception as e:
             print(f"Filing text for the brief, {a['ticker']}: {type(e).__name__}", file=sys.stderr)
     model = cfg["settings"]["aiModel"]
-    return clean_brief(ask_claude(PROMPT + json.dumps(facts), key, model), {a["id"] for a in recent}, {c["ticker"] for c in cfg["companies"]}, model)
+    return clean_brief(ask_claude(PROMPT + json.dumps(facts), key, model, BRIEF_SHAPE), {a["id"] for a in recent}, {c["ticker"] for c in cfg["companies"]}, model)
 
 
 def clean_brief(b, ids, tickers, model):

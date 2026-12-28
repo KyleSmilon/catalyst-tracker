@@ -129,7 +129,7 @@ def groups(x, c):
     then, avg = c.iloc[-64], c.iloc[-251:-63].mean()
     x = x.assign(was=(then[x.index] > avg[x.index]).astype(float))
     g = x.groupby("ind").agg(n=("p", "size"), now=("breadth", "first"), was=("was", "mean"), r3=("r3", "median"), growth=("g", "median"))
-    g = g[(g.n >= 8) & (g.r3 > 0)]
+    g = g[(g.n >= 8) & (g.r3 > 0) & (g.now >= 0.4)]
     g["change"] = g.now - g.was
     g = g.sort_values("change", ascending=False).head(10)
     return [{"name": i, **{k: u.num(round(float(r[k]), 4)) for k in ("n", "now", "was", "r3", "growth")}} for i, r in g.iterrows() if r.change > 0]
@@ -187,16 +187,19 @@ Find the real-world trends that connect the companies, such as "grid equipment f
 Rules: plain English a newcomer can follow, short sentences, no hype. Never tell the reader to buy or sell, and never predict a price. "whyNow" is your reading of what may be driving demand: word it as a possibility, and do not state facts, numbers or events that are not in the JSON. "risk" is the most likely way this trend disappoints. "phrase" is a 2 to 4 word term that companies in this trend would use in their own SEC filings, specific enough to track, lowercase letters only.
 "companies" must have an entry for EVERY ticker given, including those in no trend: what the company sells, in at most 14 words, without marketing language.
 
-Reply with JSON only: {"trends": [{"name": "max 6 words", "what": "max 30 words", "whyNow": "max 40 words", "risk": "max 30 words", "phrase": "", "tickers": []}], "companies": {"TICKER": "what it sells"}}
+Reply with JSON only: {"trends": [{"name": "max 6 words", "what": "max 30 words", "whyNow": "max 40 words", "risk": "max 30 words", "phrase": "", "tickers": []}], "companies": [{"ticker": "", "sells": ""}]}
 
 """
+
+
+SHAPE = u.obj(trends=u.many(u.obj(name=u.STR, what=u.STR, whyNow=u.STR, risk=u.STR, phrase=u.STR, tickers=u.many(u.STR))), companies=u.many(u.obj(ticker=u.STR, sells=u.STR)))
 
 
 def trends(names, prev, key, model):
     ask = {"previousTrends": [t["name"] for t in prev.get("trends", [])], "companies": [
         {"ticker": n["t"], "name": n["name"], "industry": n["ind"], "salesGrowth": n["g"], "threeMonthMove": n["r3"], "about": n.get("about", "")[:600],
          "headlines": [h["title"] for h in n.get("news", [])[:3]]} for n in names]}
-    r, known = u.ask_claude(PROMPT + json.dumps(ask), key, model), {n["t"] for n in names}
+    r, known = u.ask_claude(PROMPT + json.dumps(ask), key, model, SHAPE), {n["t"] for n in names}
     clean = lambda s, n: re.sub(r"[<>]", "", str(s or "")).strip()[:n]
     out = []
     for t in r.get("trends", [])[:6]:
@@ -205,7 +208,7 @@ def trends(names, prev, key, model):
         if len(ts) >= 2:
             out.append({"name": clean(t.get("name"), 70), "what": clean(t.get("what"), 260), "whyNow": clean(t.get("whyNow"), 340), "risk": clean(t.get("risk"), 260),
                         "tickers": ts, "phrase": ph if re.fullmatch(r"[a-z][a-z0-9-]*( [a-z0-9-]+){1,3}", ph) else None})
-    return out, {k: clean(v, 140) for k, v in (r.get("companies") or {}).items() if k in known}
+    return out, {c["ticker"]: clean(c["sells"], 140) for c in r.get("companies", []) if c["ticker"] in known}
 
 
 def mentions(phrase):
