@@ -72,6 +72,12 @@ function chainRows(o = O) {
   const rows = raw.map(x => { const m = mid(x), v = m > 0 && solveVol(o.type, s0, x[0], t0, r, q, m), now = v ? bs(o.type, o.s, x[0], t, v, r, q).price : Math.max(0, m + inside(o.s, x[0]) - inside(s0, x[0])), h = x[2] > 0 ? (x[2] - x[1]) / 2 : 0; return [x[0], x[1] > 0 ? cents(now - h) : 0, x[2] > 0 ? Math.max(.01, cents(now + h)) : 0, cents(now), x[4], x[5]]; });
   if (Object.keys(fresh).length > 60) fresh = {}; return fresh[id] = rows;
 }
+// Prices not to trust: a very wide gap between bid and ask, or an option costing more than one closer to the money.
+function rough(rows, type) {
+  const bad = new Set(), order = type === 'C' ? rows : [...rows].reverse(); let least = Infinity;
+  for (const x of order) { const m = mid(x); if (!(x[2] > 0) || !(x[1] > 0) || x[2] - x[1] > Math.max(.15, m * .5) || m > least + .005) { bad.add(x[0]); continue; } least = m; }
+  return bad;
+}
 const liveStock = t => { const key = liveKey(); return key ? getJson(`https://finnhub.io/api/v1/quote?symbol=${encodeURIComponent(t.replace('-', '.'))}&token=${encodeURIComponent(key)}`).then(j => j.c || null).catch(() => null) : Promise.resolve(null); };
 const saved = t => O.index?.tickers.includes(t) ? getJson(`${OPT_BASE}${t}.json`).catch(() => null) : Promise.resolve(null);
 async function optStock(t, keep) {
@@ -132,7 +138,7 @@ function dates() {
 // Three starting points, by how far the stock has to move.
 function picks() {
   if (O.two || O.side === 'S') return ''; const kinds = [['Safer', .7, 'costs more, moves more like the stock'], ['Middle', .5, 'near the current price'], ['Long shot', .25, 'cheap, usually expires worthless']], out = [];
-  for (const type of ['C', 'P']) { const o = { ...O, type, two: false }, rows = chainRows(o); if (!rows) continue; const seen = new Set(), T = yearsTo(O.exp), r = O.index?.rate ?? .037, all = rows.filter(x => x[1] > 0).map(x => { const v = solveVol(type, O.s, x[0], T, r, O.chain.yield, mid(x)); return v && [x, Math.abs(bs(type, O.s, x[0], T, v, r, O.chain.yield).delta)]; }).filter(Boolean);
+  for (const type of ['C', 'P']) { const o = { ...O, type, two: false }, rows = chainRows(o); if (!rows) continue; const seen = new Set(), bad = rough(rows, type), T = yearsTo(O.exp), r = O.index?.rate ?? .037, all = rows.filter(x => !bad.has(x[0])).map(x => { const v = solveVol(type, O.s, x[0], T, r, O.chain.yield, mid(x)); return v && [x, Math.abs(bs(type, O.s, x[0], T, v, r, O.chain.yield).delta)]; }).filter(Boolean);
     const cells = kinds.map(([n, d]) => { const best = all.reduce((a, b) => !a || Math.abs(b[1] - d) < Math.abs(a[1] - d) ? b : a, null); if (!best || Math.abs(best[1] - d) > .15 || seen.has(best[0][0])) return ''; seen.add(best[0][0]); return `<button type="button" data-pick="${type}:${best[0][0]}" aria-pressed="${O.type === type && O.k === best[0][0]}"><b>${n}</b><span>$${best[0][0]} ${type === 'C' ? 'call' : 'put'}, ${money(mid(best[0]) * 100)}</span></button>`; }).join('');
     if (cells) out.push(`<div class="pickrow"><span>If you think it will ${type === 'C' ? 'rise' : 'fall'}</span>${cells}</div>`); }
   return out.length ? `<h3>Quick picks</h3><div class="picksbox">${out.join('')}</div><p class="soft sm">“Safer” means it needs less of a move to pay off. You can still lose everything you pay.</p>` : '';
@@ -140,11 +146,12 @@ function picks() {
 function ladder() {
   const C = chainRows({ ...O, type: 'C' }), P = chainRows({ ...O, type: 'P' }); if (!C || !P) return ''; const cs = new Map(C.map(x => [x[0], x])), ps = new Map(P.map(x => [x[0], x])), all = [...new Set([...cs.keys(), ...ps.keys()])].filter(k => cs.get(k)?.[2] > 0 || ps.get(k)?.[2] > 0).sort((a, b) => a - b); if (!all.length) return '';
   const at = all.filter(k => k <= O.s).length, half = O.more ? 40 : 5; let lo = Math.max(0, at - half), hi = Math.min(all.length, at + half); for (const k of [O.k, O.two ? O.k2 : null]) { const i = all.indexOf(k); if (i >= 0) { lo = Math.min(lo, i); hi = Math.max(hi, i + 1); } }
-  const cell = (m, k, t) => { const x = m.get(k); if (!x || !(x[2] > 0)) return '<td class="none">–</td>'; const one = O.type === t && O.k === k, two = O.two && O.type === t && O.k2 === k, tag = one ? legWord(1) : two ? legWord(2) : ''; return `<td class="${t === 'C' ? (k < O.s ? 'itm' : '') : k > O.s ? 'itm' : ''}"><button type="button" data-cell="${t}:${k}" aria-pressed="${one || two}" aria-label="${t === 'C' ? 'Call' : 'Put'} at strike ${k}, about ${price(mid(x))}">${price(mid(x))}${tag ? ` <b>${tag}</b>` : ''}</button></td>`; };
+  const bads = { C: rough(C, 'C'), P: rough(P, 'P') }; let doubt = false;
+  const cell = (m, k, t) => { const x = m.get(k); if (!x || !(x[2] > 0)) return '<td class="none">–</td>'; const one = O.type === t && O.k === k, two = O.two && O.type === t && O.k2 === k, tag = one ? legWord(1) : two ? legWord(2) : ''; return `<td class="${t === 'C' ? (k < O.s ? 'itm' : '') : k > O.s ? 'itm' : ''}"><button type="button" data-cell="${t}:${k}" aria-pressed="${one || two}" ${bads[t].has(k) ? (doubt = true, 'class="rough"') : ''} aria-label="${t === 'C' ? 'Call' : 'Put'} at strike ${k}, about ${price(mid(x))}${bads[t].has(k) ? ', unreliable' : ''}">${price(mid(x))}${bads[t].has(k) ? '?' : ''}${tag ? ` <b>${tag}</b>` : ''}</button></td>`; };
   const rows = all.slice(lo, hi).map((k, i) => `${k > O.s && (i === 0 || all[lo + i - 1] <= O.s) ? `<tr class="spot"><td colspan="3">Stock is at ${price(O.s)}</td></tr>` : ''}<tr>${cell(cs, k, 'C')}<th scope="row">$${k}</th>${cell(ps, k, 'P')}</tr>`).join(''), warn = staleReason();
   return `<h3>${O.two ? `Click the two options` : 'Or click any price'}</h3>${O.two ? `<div class="pair legs" role="group"><button type="button" data-leg="1" aria-pressed="${O.leg === 1}">Choosing the one you ${legWord(1)}</button><button type="button" data-leg="2" aria-pressed="${O.leg === 2}">Choosing the one you ${legWord(2)}</button></div>` : ''}
     <div class="lwrap"><div><table class="ladder"><thead><tr><th>Calls</th><th>Strike</th><th>Puts</th></tr></thead><tbody>${rows}</tbody></table>${all.length > hi - lo ? `<button type="button" class="act sm" data-more="1">Show more strikes</button>` : O.more ? '<button type="button" class="act sm" data-more="0">Show fewer strikes</button>' : ''}
-    <p class="sm ${warn ? 'warn' : 'soft'}">${warn || `Prices are per share and estimated for now: ${O.sFrom === 'live' ? 'the live stock price' : 'the last stock price'} with option volatility saved ${ago(O.chain.at)}. Check Schwab before you order.`}</p></div><aside id="oquick"></aside></div>`;
+    ${doubt ? '<p class="sm soft">“?” marks a price with a wide bid-ask gap or one that does not fit its neighbors. Check it in Schwab.</p>' : ''}<p class="sm ${warn ? 'warn' : 'soft'}">${warn || `Prices are per share and estimated for now: ${O.sFrom === 'live' ? 'the live stock price' : 'the last stock price'} with option volatility saved ${ago(O.chain.at)}. Check Schwab before you order.`}</p></div><aside id="oquick"></aside></div>`;
 }
 
 /* ---------- saved trades, in this browser only ---------- */
@@ -160,8 +167,8 @@ async function drawSaved(load) {
 }
 // A sensible second strike: further out, with odds of about 30% for a spread you buy, or half the first option's for one you sell.
 function suggestSecond(o = O) {
-  const rows = chainRows(o), a = study({ ...o, two: false }); if (!rows || !a?.g) return null; const d1 = Math.abs(a.g.delta), aim = o.side === 'B' ? Math.min(.3, d1 * .55) : d1 * .5; let best = null;
-  for (const r of rows) { if (!(r[1] > 0) || (o.type === 'C' ? r[0] <= o.k : r[0] >= o.k)) continue; const m = (r[1] + r[2]) / 2, v = solveVol(o.type, o.s, r[0], a.T, a.r, a.q, m); if (!v || m >= o.prem || m <= 0) continue; const gap = Math.abs(Math.abs(bs(o.type, o.s, r[0], a.T, v, a.r, a.q).delta) - aim); if (!best || gap < best.gap) best = { gap, k2: r[0], bid2: r[1], ask2: r[2], prem2: +m.toFixed(3), oi2: r[5] }; }
+  const rows = chainRows(o), a = study({ ...o, two: false }); if (!rows || !a?.g) return null; const bad = rough(rows, o.type), d1 = Math.abs(a.g.delta), aim = o.side === 'B' ? Math.min(.3, d1 * .55) : d1 * .5; let best = null;
+  for (const r of rows) { if (bad.has(r[0]) || (o.type === 'C' ? r[0] <= o.k : r[0] >= o.k)) continue; const m = (r[1] + r[2]) / 2, v = solveVol(o.type, o.s, r[0], a.T, a.r, a.q, m); if (!v || m >= o.prem || m <= 0) continue; const gap = Math.abs(Math.abs(bs(o.type, o.s, r[0], a.T, v, a.r, a.q).delta) - aim); if (!best || gap < best.gap) best = { gap, k2: r[0], bid2: r[1], ask2: r[2], prem2: +m.toFixed(3), oi2: r[5] }; }
   if (best) delete best.gap; return best;
 }
 function onOptInput(e) {
@@ -222,6 +229,7 @@ function optCautions(a) {
   }
   if (ev.length) { const e = ev[0]; out.push([buys ? 'bad' : 'good', `${esc(e.title)} (${shortDate(e.end)}) lands before it expires, so part of the price is a bet on that.${a.afterEvent != null ? ` If the stock is at the same price the day after and volatility is back to normal, this ${thing} would be worth about ${price(Math.abs(a.afterEvent))}, against ${price(Math.abs(net))} now. That includes the time that passes.` : ''}`]); }
   if (calm && !pair2) { const r = v / calm; out.push(r > 1.25 ? [w > 0 ? 'bad' : 'good', `The option prices in swings ${p1(r - 1, 0)} bigger than the stock’s past year. ${w > 0 ? 'You are paying extra. A spread gives some of that back.' : 'You are paid extra for the risk.'}`] : r < .85 ? [w > 0 ? 'good' : 'bad', `The option prices in swings ${p1(1 - r, 0)} smaller than the stock’s past year, so it is on the cheap side.`] : ['ok', 'The option prices in swings about in line with the stock’s past year.']); }
+  if (O.chain && O.auto) { const b = rough(chainRows() || [], O.type), hit = a.legs.filter(l => b.has(l.k)); if (hit.length) out.push(['bad', `The price for the ${hit.map(l => price(l.k)).join(' and ')} option looks unreliable, so these results may be off. Get the real bid and ask from Schwab.`]); }
   if (sp != null) out.push(sp > .15 ? ['bad', `The gap between bid and ask${pair2 ? ' on the two options' : ''} is ${p1(sp, 0)} of the price. Getting in and out right away would lose about ${money(gaps * 100 * O.n)}. Use a limit order${pair2 ? ' for the pair' : ''}.`] : ['good', `The gap between bid and ask is ${p1(sp, 0)} of the price, which is reasonable.`]);
   const ois = a.legs.map(l => l.oi).filter(z => z != null); if (ois.length) { const m = Math.min(...ois); out.push(m < 100 ? ['bad', `Only ${m} contracts are open at ${pair2 ? 'one of these strikes' : 'this strike'}, so it may be hard to get out.`] : ['good', `${pair2 ? 'At least ' : ''}${m.toLocaleString()} contracts are open at ${pair2 ? 'each strike' : 'this strike'}.`]); }
   if (!pair2 && w > 0 && days <= 21) out.push(['bad', `With ${days} day${days === 1 ? '' : 's'} left, time decay is at its fastest: about ${p1(Math.abs(g.theta) / O.prem, 0)} of its value a day.`]);
