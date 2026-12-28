@@ -24,7 +24,7 @@ def iso(t=None):
 
 
 def get(url, headers=None, data=None, timeout=30):
-    h = {"User-Agent": f"catalyst-tracker ({CONTACT})", **(headers or {})}
+    h = {"User-Agent": f"Catalyst Tracker {CONTACT}", **(headers or {})}
     for attempt in range(3):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=h), timeout=timeout) as r:
@@ -130,11 +130,6 @@ ITEMS = {"1.01": ("New major agreement", "medium"), "1.02": ("Major agreement en
 FORMS = {"424B5": ("Stock or debt offering details", "high"), "S-3": ("Registered to sell securities", "medium"),
          "S-3ASR": ("Registered to sell securities", "medium"), "10-Q": ("Quarterly report", "medium"), "10-K": ("Annual report", "medium"),
          "SC 13D": ("Activist or large holder filing", "medium"), "SCHEDULE 13D": ("Activist or large holder filing", "medium")}
-
-
-def cik_map():
-    d = get_json("https://www.sec.gov/files/company_tickers.json")
-    return {v["ticker"].upper(): int(v["cik_str"]) for v in d.values()}
 
 
 def parse_filings(sub, cik, dilution):
@@ -425,19 +420,16 @@ def main():
             if part in pc.get(tk, {}):
                 cur[tk][part], cur[tk].setdefault("asOf", {})[part] = pc[tk][part], pc[tk].get("asOf", {}).get(part)
 
-    try:
-        ciks = cik_map()
-    except Exception as e:
-        print("SEC ticker list:", e, file=sys.stderr)
-        ciks = {t: c["cik"] for t, c in pc.items() if c.get("cik")}
     for co in cfg["companies"]:
         tk = co["ticker"]
-        cur[tk] = {"cik": ciks.get(tk)}
+        cur[tk], cik = {}, co["cik"]
         attempt("Yahoo Finance", tk, "market", lambda: fetch_market(co, cfg["catalysts"]))
 
         def sec():
-            cik = ciks[tk]
-            return parse_filings(get_json(f"https://data.sec.gov/submissions/CIK{cik:010d}.json"), cik, co["watchDilution"])
+            sub = get_json(f"https://data.sec.gov/submissions/CIK{cik:010d}.json")
+            if tk not in sub.get("tickers", []):
+                raise ValueError(f"SEC number {cik} belongs to {sub.get('name')}, fix it in watchlist.json")
+            return parse_filings(sub, cik, co["watchDilution"])
         attempt("SEC filings", tk, "filings", sec)
         # Company financials are large, so fetch them only when a new 10-Q or 10-K shows up, or once a day.
         rep = lambda fs: next((f["id"] for f in fs or [] if f["form"] in ("10-Q", "10-K")), None)
@@ -445,7 +437,7 @@ def main():
         if "cash" in old and rep(old.get("filings")) == rep(cur[tk].get("filings")) and (old.get("asOf", {}).get("cash") or "")[:10] == iso()[:10]:
             cur[tk]["cash"], cur[tk].setdefault("asOf", {})["cash"] = old["cash"], old["asOf"]["cash"]
         else:
-            attempt("SEC financials", tk, "cash", lambda: parse_cash(get_json(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{ciks[tk]:010d}.json", timeout=60)))
+            attempt("SEC financials", tk, "cash", lambda: parse_cash(get_json(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json", timeout=60)))
         attempt("Google News", tk, "news", lambda: fetch_news(co["newsQuery"]))
         if co["trials"]:
             attempt("ClinicalTrials.gov", tk, "trials", lambda: fetch_trials(co["trials"]))

@@ -41,7 +41,7 @@ New high alerts also open a GitHub issue, which GitHub can email to you. To stop
 
 ## Edit it
 
-Everything you maintain is in `data/watchlist.json`: companies, theses and dates. When an event happens, change its `result` from `null` to a short note, such as `"Approved"`, and it leaves the calendar. Do not edit `data/latest.json`, because the job rewrites it.
+Everything you maintain is in `data/watchlist.json`: companies, theses and dates. When an event happens, change its `result` from `null` to a short note, such as `"Approved"`, and it leaves the calendar. To add a company, copy an existing entry; `cik` is its SEC number, from [EDGAR company search](https://www.sec.gov/edgar/searchedgar/companysearch). Do not edit `data/latest.json`, because the job rewrites it.
 
 Catalyst dates were last checked on December 28, 2026.
 
