@@ -24,7 +24,8 @@ def iso(t=None):
 
 
 def get(url, headers=None, data=None, timeout=30):
-    h = {"User-Agent": f"Catalyst Tracker {CONTACT}", **(headers or {})}
+    sec = urllib.parse.urlsplit(url).hostname.endswith(".sec.gov")
+    h = {"User-Agent": f"Catalyst Tracker {CONTACT}" if sec else "catalyst-tracker", **(headers or {})}
     for attempt in range(3):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=h), timeout=timeout) as r:

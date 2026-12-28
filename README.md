@@ -19,11 +19,14 @@ A self-updating tracker for gene-editing and quantum stocks. Plain HTML, CSS and
 
 The page will be at https://kylesmilon.github.io/catalyst-tracker/.
 
+## Turn on SEC filings and cash data
+
+The SEC asks automated tools for a real contact email and refuses GitHub's no-reply address. Add a repo secret named `SEC_CONTACT` with your email (Settings > Secrets and variables > Actions). It is hidden from the public logs and sent only to the SEC. Until then, filing and cash alerts are off.
+
 ## Optional extras
 
 - **Claude brief:** add a repo secret named `ANTHROPIC_API_KEY` (Settings > Secrets and variables > Actions). The job then writes a short read on what changed, at most once every 4 hours and only when there is a new medium or high alert.
 - **Live prices:** click "Turn on live prices" on the page and paste a free Finnhub key. It stays in your browser.
-- **SEC contact:** the SEC asks automated tools to give a contact email. The job uses your GitHub no-reply address. To use another, add a repo variable named `SEC_CONTACT`.
 
 ## What raises an alert
 

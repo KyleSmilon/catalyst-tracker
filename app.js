@@ -153,7 +153,7 @@ function render() {
     <div class="bar"><div class="tabs" role="tablist">${[['today', 'Today'], ['calendar', 'Calendar'], ['companies', 'Companies']].map(([k, l]) => `<button role="tab" id="t-${k}" aria-selected="${S.tab === k}" data-tab="${k}">${l}</button>`).join('')}</div>
       <div class="seg">${[['all', 'All'], ...Object.entries(W.sectors).map(([k, v]) => [k, v.label])].map(([k, l]) => `<button id="s-${esc(k)}" aria-pressed="${S.sector === k}" data-sector="${esc(k)}">${esc(l)}</button>`).join('')}</div></div>
     <main>${S.sector !== 'all' ? `<p class="muted" style="margin-bottom:18px">The question to answer: ${esc(W.sectors[S.sector].question)}</p>` : ''}${views[S.tab]()}</main>
-    <footer>${h.length ? `<p>${h.map(([n, x]) => x.failed ? `<span class="warn">${esc(n)}: ${x.ok ? `${x.failed} of ${x.ok + x.failed} failed` : 'not responding'}${x.lastOk ? `, last worked ${ago(x.lastOk)}` : ''}</span>` : `${esc(n)}: working`).join(' · ')}</p>` : ''}
+    <footer>${h.length ? `<p>${h.map(([n, x]) => /^SEC/.test(n) && x.failed && !x.lastOk ? `<span class="warn">${esc(n)}: off until a contact email is added (see the README)</span>` : x.failed ? `<span class="warn">${esc(n)}: ${x.ok ? `${x.failed} of ${x.ok + x.failed} failed` : 'not responding'}${x.lastOk ? `, last worked ${ago(x.lastOk)}` : ''}</span>` : `${esc(n)}: working`).join(' · ')}</p>` : ''}
       <p>For research, not investment advice. Dates marked as company targets often slip.</p></footer>`;
   if (focus) document.getElementById(focus)?.focus();
 }
