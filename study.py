@@ -18,32 +18,21 @@ def rep(name,m):
     print('##',name); [print('   ',s) for s in o]
 T=pd.Series(True,A.index)
 A=A.reset_index(names='t'); T=pd.Series(True,A.index)
-rep('universe',T)
-rep('hottest 5% 3m gainers',A.groupby('d').r3.rank(pct=True)>.95)
-g=(A.g>=.2)&(A.rev>5e6)
-rep('growth>=20%',g)
-tr=g&(A.ext>1)&(A.hi>=.75)
-rep('+ uptrend near high',tr)
-rep('+ no spike <20%',tr&(A.mx3<.2))
-rep('+ smooth>=.52',tr&(A.mx3<.2)&(A.smooth>=.52))
-rep('+ group breadth>=.5',tr&(A.mx3<.2)&(A.smooth>=.52)&(A.ib>=.5))
-rep('trend+nospike+breadth',tr&(A.mx3<.2)&(A.ib>=.5))
-rep('trend+spike>=20%',tr&(A.mx3>=.2))
-rep('trend nospike, ps<8',tr&(A.mx3<.2)&(A.ps<8))
-rep('trend nospike, iss<10%',tr&(A.mx3<.2)&(A.iss<.1))
-rep('trend nospike cap<1B',tr&(A.mx3<.2)&(A.cap<1e9))
-rep('trend nospike cap 1-5B',tr&(A.mx3<.2)&(A.cap>=1e9))
-rep('trend nospike ext<1.3',tr&(A.mx3<.2)&(A.ext<1.3))
-rep('trend nospike ext 1.3+',tr&(A.mx3<.2)&(A.ext>=1.3))
-rep('g>=20, down <200d',g&(A.ext<=1))
+
+A['q_r3']=A.groupby('d').r3.rank(pct=True);A['q_r12']=A.groupby('d').r12.rank(pct=True);A['q_acc']=A.groupby('d').acc.rank(pct=True)
+OUT={'Financial Services','Real Estate','Consumer Defensive'}
+offi=A.ind.str.contains('Marine|Oil & Gas|Airlines|Restaurants|Retail|Lodging|Resorts|Residential|Apparel|Auto & Truck Dealer|Thermal|Coking|Trucking|Railroads|Staffing|Waste|Rental|Broadcasting|Publishing|Medical Care|Telecom|Travel|Footwear|Department|Luxury|Leisure|Utilities.Regulated|Lumber|Paper|Building',regex=True)
+inn=~A.sec.isin(OUT)&~offi
+g=(A.g>=.2)&(A.rev>5e6); el=g&(A.ext>1)&(A.r6>0)
+C5=[('g',1),('hi',1),('smooth',1),('mx3',-1),('ib',1)]
 def top(name,cols,m,n=25):
     s=sum(A['q_'+k] if w>0 else 1-A['q_'+k] for k,w in cols); s=(s/len(cols)).where(m); rep(f'TOP{n} '+name,s.groupby(A.d).rank(ascending=False,method='first')<=n)
-el=g&(A.ext>1)&(A.r6>0)
-C5=[('g',1),('hi',1),('smooth',1),('mx3',-1),('ib',1)]
-top('g hi smooth -mx3 ib',C5,el); top('same n50',C5,el,50); top('g hi smooth -mx3 (no group)',C5[:4],el); top('+ -ps',C5+[('ps',-1)],el); top('g r6 ib',[('g',1),('r6',1),('ib',1)],el); top('g only',[('g',1)],el); top('r6 only no growth req',[('r6',1)],T)
-top('g hi ib r6 -mx3 ',[('g',1),('hi',1),('ib',1),('r6',1),('mx3',-1)],el)
-# industry level: does breadth/strength persist
-I=A[A.ib.notna()].groupby(['d','ind']).agg(ib=('ib','first'),ir3=('ir3','first'),ir6=('ir6','first'),f=('f63','mean'),n=('t','size'),gr=('g','median')).reset_index(); I['f']-=I.groupby('d').f.transform('mean')
-for k in['ib','ir3','ir6','gr']:
-    q=I.groupby('d')[k].rank(pct=True)
-    for l,m in(('1st',I.d<mid),('2nd',I.d>=mid)): print('industry',k,l,'top20% excess',round(I[m&(q>.8)].f.mean()*100,1),'bottom',round(I[m&(q<=.2)].f.mean()*100,1))
+rep('innovation universe',inn); rep('innovation + growth>=20 + uptrend',inn&el)
+rep('innovation hottest 5%',inn&(A.q_r3>.95))
+top('ORIGINAL all sectors',C5,el); top('innovation, same rule',C5,el&inn)
+fresh=(A.q_r3>=.7)&(A.q_r12<=.6)&(A.hi>=.7)
+rep('innovation FRESH: growth, r3 top30, r12 bottom60, near high',inn&g&(A.ext>1)&fresh)
+rep('  fresh, no spike>=25%',inn&g&(A.ext>1)&fresh&(A.mx3<.25))
+rep('  fresh, spike>=25%',inn&g&(A.ext>1)&fresh&(A.mx3>=.25))
+rep('innovation ALREADY RUN: growth, r3 top30, r12 top20',inn&g&(A.ext>1)&(A.q_r3>=.7)&(A.q_r12>.8))
+print(A[inn].groupby('sec').ind.unique().apply(sorted).to_dict())
