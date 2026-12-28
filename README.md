@@ -10,6 +10,17 @@ Each company is a row on one timeline. Marks are events: filled is confirmed, ho
 - **On its own** means a stock is at least 3 points, and 1.5 normal daily moves, away from its group's median. Companies marked `yardstick` in the watchlist are left out.
 - **`cashUntil`** in the watchlist is the earliest date in the company's own cash guidance. Update it with `statedRunway` after each earnings report.
 
+## The radar
+
+Runs once each weekday after the close. It screens about 2,000 US-listed companies worth $100M to $5B that trade at least $1M a day at $1 or more, using Yahoo Finance prices and SEC filings, and keeps two lists. Both need sales up at least 20% on a year before, over $5M in the quarter, and a price above the 200-day average. Banks, insurers, real estate, shipping, oil and gas, retail and similar industries are left out.
+
+- **Just starting:** top 30% over three months, bottom 60% over the prior year, and within 30% of the 52-week high.
+- **Steady climbers:** the best 25 on an equal mix of sales growth, closeness to the high, share of up days, no large single-day jump, and share of the industry above its 200-day average. A company stays until it drops out of the top 60.
+
+**How it was tested.** Monthly from January 2023, using prices and filings as they would have been known then (filings assumed public 60 days after the quarter ends, 105 for year-end), measured six months ahead against IWM. About ten versions were tried, and this pair was chosen because it fits the aim and held up in both halves of the period. That choice flatters the results. So does the data, which only has companies still listed today. Treat the test as a rough guide and the live record on the page as the real one.
+
+Claude groups the companies into trends and describes what they sell. The filing counts come from SEC full-text search.
+
 ## Put it online
 
 1. Create an empty **public** repo on GitHub named `catalyst-tracker`.

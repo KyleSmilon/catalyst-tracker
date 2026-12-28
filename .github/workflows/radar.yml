@@ -1,0 +1,35 @@
+name: Refresh radar
+
+on:
+  schedule:
+    - cron: "47 22 * * 1-5"   # weekdays after the US market closes, winter and summer
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: radar
+
+jobs:
+  radar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q yfinance pandas numpy
+      - name: Screen small companies
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          SEC_CONTACT: ${{ secrets.SEC_CONTACT || format('{0}@users.noreply.github.com', github.repository_owner) }}
+        run: python3 scripts/radar.py
+      - name: Commit changes
+        run: |
+          git config user.name "dashboard-bot"
+          git config user.email "dashboard-bot@users.noreply.github.com"
+          git add data/radar.json
+          git diff --cached --quiet || git commit -m "Refresh radar"
+          for i in 1 2 3; do git pull --rebase && git push && exit 0; sleep 5; done; exit 1
