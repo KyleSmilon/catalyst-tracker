@@ -128,8 +128,8 @@ ITEMS = {"1.01": ("New major agreement", "medium"), "1.02": ("Major agreement en
          "3.01": ("Delisting notice", "high"), "3.02": ("New shares issued privately", "medium"), "4.01": ("Auditor changed", "medium"),
          "4.02": ("Past financials unreliable", "high"), "5.02": ("Executive or director change", "low"),
          "7.01": ("Investor update", "low"), "8.01": ("Other company news", "low")}
-FORMS = {"424B5": ("Stock or debt offering details", "high"), "S-3": ("Registered to sell securities", "medium"),
-         "S-3ASR": ("Registered to sell securities", "medium"), "10-Q": ("Quarterly report", "medium"), "10-K": ("Annual report", "medium"),
+FORMS = {"424B5": ("Stock or debt offering details", "high"), "S-3": ("Securities registered for sale", "medium"),
+         "S-3ASR": ("Securities registered for sale", "medium"), "10-Q": ("Quarterly report", "medium"), "10-K": ("Annual report", "medium"),
          "424B7": ("Holder registered shares to resell", "medium"),
          "SC 13D": ("Activist or large holder filing", "medium"), "SCHEDULE 13D": ("Activist or large holder filing", "medium")}
 
@@ -301,8 +301,8 @@ def build_alerts(cfg, cur, prev):
             if f["severity"] != "low" and (TODAY - dt.date.fromisoformat(f["date"])).days <= 14:
                 why = {"424B5": "The company may be selling new shares, which dilutes current holders. Check whether it is stock or debt, and the price.",
                        "424B7": "An existing holder can now sell these shares in the market. The company gets no money from those sales.",
-                       "S-3": "This lets the company sell securities later. It is not a sale yet.",
-                       "S-3ASR": "This lets the company sell securities later. It is not a sale yet."}.get(f["form"], f"Filed with the SEC as a {f['form']}. Open it for the details.")
+                       "S-3": "This lets securities be sold later, by the company or by an existing holder. It is not a sale yet.",
+                       "S-3ASR": "This lets securities be sold later, by the company or by an existing holder. It is not a sale yet."}.get(f["form"], f"Filed with the SEC as a {f['form']}. Open it for the details.")
                 if "New shares issued privately" in f["what"]:
                     why = "The share count goes up. It may be a sale for cash, or payment for a deal or license, so open it to see which."
                 add("sec" + f["id"], tk, f["severity"], "Filing", f["what"], why, f["date"], f["url"])
