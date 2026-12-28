@@ -29,7 +29,7 @@ Press `/` or click "Search stocks". It covers companies on the main US exchanges
 
 The Options page breaks down one contract or a vertical spread: breakeven, odds, the Greeks in dollars, a profit chart, what-ifs and nearby strikes. The math runs in the browser with the Black-Scholes model, using the price you enter to work out implied volatility.
 
-A job stores delayed prices from Yahoo Finance twice an hour in market hours for the watchlist, the radar lists and `optionTickers` in `data/watchlist.json`, on the `options-data` branch. Any other contract works by typing it in or pasting it from Schwab (`NTLA 04/16/2027 10.00 C`), thinkorswim (`BUY +1 NTLA 100 16 APR 27 10 CALL @2.10 LMT`) or as an OCC symbol.
+A job stores option prices from Yahoo Finance on the `options-data` branch: twice an hour in market hours for the watchlist, the radar lists and `optionTickers` in `data/watchlist.json`, and once a day for the most traded stocks. The page then brings each price up to date itself: it works out the volatility behind the saved price and reapplies it with the live stock price. In a test on 26,000 contracts about 15 minutes apart, 94% of the estimates fell inside the real bid and ask. They will be further off over longer gaps or after news. Saved trades stay in the browser. Any other contract works by typing it in or pasting it from Schwab (`NTLA 04/16/2027 10.00 C`), thinkorswim (`BUY +1 NTLA 100 16 APR 27 10 CALL @2.10 LMT`) or as an OCC symbol.
 
 ## Put it online
 

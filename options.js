@@ -1,8 +1,8 @@
 'use strict';
 // Breaks down one option contract or a two-option spread. Prices come from the form; the Greeks are worked out here with the Black-Scholes model.
 const OPT_BASE = STOCK_BASE === 'stockdata/' ? 'optionsdata/' : STOCK_BASE.replace(/stock-data\/$/, 'options-data/');
-const O = { t: '', type: 'C', side: 'B', exp: '', k: null, prem: null, bid: null, ask: null, n: 1, s: null, sFrom: '', index: undefined, chain: null, rec: null, day: null, dv: 0, note: '', vol: null, oi: null, two: false, k2: null, prem2: null, bid2: null, ask2: null, oi2: null };
-const CLEAR = { bid: null, ask: null, prem: null, vol: null, oi: null, day: null, dv: 0, two: false, k2: null, prem2: null, bid2: null, ask2: null, oi2: null };
+const O = { t: '', type: 'C', side: 'B', exp: '', k: null, prem: null, bid: null, ask: null, n: 1, s: null, sFrom: '', index: undefined, chain: null, rec: null, day: null, dv: 0, note: '', vol: null, oi: null, two: false, k2: null, prem2: null, bid2: null, ask2: null, oi2: null, auto: true, leg: 1, more: false, manual: false, busy: false };
+const CLEAR = { auto: true, leg: 1, bid: null, ask: null, prem: null, vol: null, oi: null, day: null, dv: 0, two: false, k2: null, prem2: null, bid2: null, ask2: null, oi2: null };
 
 /* ---------- the math ---------- */
 const pdf = x => Math.exp(-x * x / 2) / Math.sqrt(2 * Math.PI);
@@ -56,72 +56,128 @@ function readContract(text) {
 }
 
 /* ---------- loading prices ---------- */
+const mid = r => r[2] > 0 ? (r[1] + r[2]) / 2 : r[3] || 0, timeFrom = (e, at) => Math.max(1e-5, (new Date(e + 'T21:00:00Z') - new Date(at)) / (365 * DAY));
+// Saved option prices can lag the saved stock price by a few minutes. Matched calls and puts near the money show which stock price they were based on.
+function impliedStock(ch, e, r) {
+  const t = timeFrom(e, ch.at), calls = new Map(ch.exps[e].c.map(x => [x[0], x])), out = [];
+  for (const p of ch.exps[e].p) { const c = calls.get(p[0]), off = Math.abs(p[0] / ch.price - 1); if (c && p[1] > 0 && c[1] > 0 && off <= .08 && (c[2] - c[1] + p[2] - p[1]) / ch.price < .02) out.push([off, (mid(c) - mid(p) + p[0] * Math.exp(-r * t)) * Math.exp(ch.yield * t)]); }
+  const near = out.sort((a, b) => a[0] - b[0]).slice(0, 5).map(x => x[1]), s = near.length > 1 ? median(near) : ch.price; return Math.abs(s / ch.price - 1) < .03 ? s : ch.price;
+}
+// Saved prices brought up to date: same volatility, but the stock price and the time as they are now.
+let fresh = {};
+function chainRows(o = O) {
+  const raw = o.chain?.exps[o.exp]?.[o.type.toLowerCase()]; if (!raw) return null; if (!(o.s > 0)) return raw;
+  const id = [o.t, o.exp, o.type, o.s, o.chain.at, Math.floor(Date.now() / 6e5)].join(); if (fresh[id]) return fresh[id];
+  const r = O.index?.rate ?? .037, q = o.chain.yield, s0 = impliedStock(o.chain, o.exp, r), t0 = timeFrom(o.exp, o.chain.at), t = yearsTo(o.exp), inside = (s, k) => Math.max(0, o.type === 'C' ? s - k : k - s), cents = x => Math.max(0, Math.round(x * 100) / 100);
+  const rows = raw.map(x => { const m = mid(x), v = m > 0 && solveVol(o.type, s0, x[0], t0, r, q, m), now = v ? bs(o.type, o.s, x[0], t, v, r, q).price : Math.max(0, m + inside(o.s, x[0]) - inside(s0, x[0])), h = x[2] > 0 ? (x[2] - x[1]) / 2 : 0; return [x[0], x[1] > 0 ? cents(now - h) : 0, x[2] > 0 ? Math.max(.01, cents(now + h)) : 0, cents(now), x[4], x[5]]; });
+  if (Object.keys(fresh).length > 60) fresh = {}; return fresh[id] = rows;
+}
+const liveStock = t => { const key = liveKey(); return key ? getJson(`https://finnhub.io/api/v1/quote?symbol=${encodeURIComponent(t.replace('-', '.'))}&token=${encodeURIComponent(key)}`).then(j => j.c || null).catch(() => null) : Promise.resolve(null); };
+const saved = t => O.index?.tickers.includes(t) ? getJson(`${OPT_BASE}${t}.json`).catch(() => null) : Promise.resolve(null);
 async function optStock(t, keep) {
-  O.t = t; O.chain = O.rec = null; if (!keep) Object.assign(O, CLEAR, { exp: '', k: null, s: null }); O.note = 'Loading…'; drawForm(); drawOut();
-  if (O.index === undefined) O.index = await getJson(OPT_BASE + 'index.json').catch(() => null);
-  const [chain, shard] = await Promise.all([O.index?.tickers.includes(t) ? getJson(`${OPT_BASE}${t}.json`).catch(() => null) : null, getJson(`${STOCK_BASE}${t.slice(0, 2).replace('-', '_')}.json`).catch(() => null)]);
-  if (O.t !== t) return; O.chain = chain; O.rec = shard?.[t] || null;
-  let live = S.live[t]?.c; const key = liveKey(); if (!live && key) live = await getJson(`https://finnhub.io/api/v1/quote?symbol=${encodeURIComponent(t.replace('-', '.'))}&token=${encodeURIComponent(key)}`).then(j => j.c || null).catch(() => null);
-  if (O.t !== t) return;
-  if (!keep || !O.s) { O.s = live || chain?.price || O.rec?.price || null; O.sFrom = live ? 'live' : O.s ? 'last refresh' : ''; }
+  O.t = t; O.chain = O.rec = null; O.busy = true; if (!keep) Object.assign(O, CLEAR, { exp: '', k: null, s: null, two: O.two }); drawForm(); drawOut();
+  if (!O.index) O.index = await getJson(OPT_BASE + 'index.json').catch(() => null);
+  const [chain, shard, live] = await Promise.all([saved(t), getJson(`${STOCK_BASE}${t.slice(0, 2).replace('-', '_')}.json`).catch(() => null), liveStock(t)]);
+  if (O.t !== t) return; O.busy = false; O.chain = chain; O.rec = shard?.[t] || null; O.manual = !chain;
+  if (!keep || !O.s) { O.s = live || S.live[t]?.c || chain?.price || O.rec?.price || null; O.sFrom = live || S.live[t] ? 'live' : O.s ? 'last refresh' : ''; }
   if (chain) {
-    if (!chain.exps[O.exp]) { if (!keep) { const e = Object.keys(chain.exps), ev = keyEvent2(); O.exp = (ev && e.find(x => x > ev)) || e.find(x => daysTo(x) >= 30) || e[e.length - 1]; } }
-    if (!keep || O.k == null) pickStrike();
-    O.note = keep && O.prem != null ? '' : `Prices from ${ago(chain.at)}, delayed. Check the bid and ask in Schwab and correct them here.`;
-    if (O.prem == null) fromChain(); if (O.two && O.prem2 == null) fromChain2();
-  } else O.note = O.rec ? `No option prices are stored for ${t}. Copy the bid and ask from Schwab.` : `${t} is not in the stock list, so type in the stock price too.`;
+    if (!chain.exps[O.exp] && !keep) { const e = Object.keys(chain.exps).filter(x => yearsTo(x) > 0), ev = keyEvent2(); O.exp = (ev && e.find(x => x > ev)) || e.find(x => daysTo(x) >= 30) || e[e.length - 1]; }
+    if (O.k == null) pickStrike(); O.auto = O.prem == null; if (O.auto) reprice(); if (O.two && O.k2 == null) refit(); if (!chain.exps[O.exp]) O.manual = true;
+  }
   drawForm(); drawOut();
 }
 const keyEvent2 = () => co(O.t) ? (e => e && e.start === e.end && daysTo(e.end) >= 0 && daysTo(e.end) < 400 ? e.end : null)(keyEvent(O.t)) : null;
-const chainRows = () => O.chain?.exps[O.exp]?.[O.type.toLowerCase()] || null;
-function pickStrike() { const r = chainRows(); if (r?.length && O.s) O.k = r.reduce((a, b) => Math.abs(b[0] - O.s) < Math.abs(a[0] - O.s) ? b : a)[0]; }
-function fromChain() { const x = chainRows()?.find(r => r[0] === O.k); if (!x) { O.vol = O.oi = null; return; } [, O.bid, O.ask] = x; O.vol = x[4]; O.oi = x[5]; O.prem = O.ask > 0 ? +((O.bid + O.ask) / 2).toFixed(3) : x[3] || null; }
-function fromChain2() { const x = chainRows()?.find(r => r[0] === O.k2); if (!x) { O.oi2 = null; return; } [, O.bid2, O.ask2] = x; O.oi2 = x[5]; O.prem2 = O.ask2 > 0 ? +((O.bid2 + O.ask2) / 2).toFixed(3) : x[3] || null; }
+function pickStrike() { const r = chainRows()?.filter(x => x[2] > 0); if (r?.length && O.s) O.k = r.reduce((a, b) => Math.abs(b[0] - O.s) < Math.abs(a[0] - O.s) ? b : a)[0]; }
+function fromChain() { const x = chainRows()?.find(r => r[0] === O.k); if (!x) { O.vol = O.oi = null; return; } [, O.bid, O.ask] = x; O.vol = x[4]; O.oi = x[5]; O.prem = +mid(x).toFixed(3) || null; }
+function fromChain2() { const x = chainRows()?.find(r => r[0] === O.k2); if (!x) { O.oi2 = null; return; } [, O.bid2, O.ask2] = x; O.oi2 = x[5]; O.prem2 = +mid(x).toFixed(3) || null; }
+function reprice() { fromChain(); if (O.two && O.k2 != null) fromChain2(); }
+// Keep the stock price, and every price that was not typed in, up to date while the page is open.
+setInterval(async () => {
+  if (S.view !== 'options' || !O.t || O.busy || document.hidden || O.sFrom === 'typed') return; const t = O.t, p = await liveStock(t); if (!p || O.t !== t || (p === O.s && O.sFrom === 'live')) return;
+  O.s = p; O.sFrom = 'live'; if (O.chain && O.auto) reprice(); if (!document.activeElement?.closest?.('#oform input, #oform textarea')) drawForm(); drawOut(); drawSaved();
+}, 60e3);
+// Has something happened since the prices were saved that would change volatility?
+function staleReason() {
+  if (!O.chain) return ''; const day = O.chain.at.slice(0, 10), ev = [...(co(O.t) ? eventsOf(O.t) : []), ...(O.rec?.earn ? [{ title: 'Earnings', start: O.rec.earn, end: O.rec.earn }] : [])].find(e => e.start === e.end && e.end >= day && e.end < todayStr());
+  return ev ? `${ev.title} happened after these were saved, so volatility has probably changed. Use Schwab’s prices.` : daysTo(day) < -4 ? 'These were saved days ago, so check them in Schwab.' : '';
+}
 
 /* ---------- the form ---------- */
 function optionsView() {
-  return `<div id="opt"><h2 class="opt-h">Check an option</h2><p class="soft opt-sub">Pick a contract or a spread, or paste one from Schwab. The details you enter stay in your browser.</p>
-    <main class="opt"><form id="oform" class="oform"></form><div id="oout"></div></main></div>`;
+  return `<div id="opt"><h2 class="opt-h">Check an option</h2><div id="osaved"></div><main class="opt"><form id="oform" class="oform"></form><div id="oout"></div></main></div>`;
 }
 const inp = (id, label, val, extra = '') => `<label>${label}<input id="${id}" inputmode="decimal" autocomplete="off" value="${esc(val ?? '')}" ${extra}></label>`;
 const pair = (id, val, opts) => `<div class="pair" role="group">${opts.map(([v, l]) => `<button type="button" data-set="${id}:${v}" aria-pressed="${val === v}">${l}</button>`).join('')}</div>`;
+const legWord = n => (O.side === 'B') === (n === 1) ? 'buy' : 'sell';
 function drawForm() {
-  const f = $('#oform'); if (!f) return; const rows = chainRows(), focus = document.activeElement?.id;
-  f.innerHTML = `<label class="wide">Paste from Schwab <textarea id="o-paste" rows="2" placeholder="NTLA 04/16/2027 10.00 C Bid 1.80 Ask 2.10"></textarea></label><p class="wide warn sm" id="o-err" hidden></p>
-    <div class="pair wide three" role="group"><button type="button" data-two="0" aria-pressed="${!O.two}">One option</button><button type="button" data-two="1" aria-pressed="${O.two}">Spread (two options)</button></div>
-    <label>Stock <input id="o-t" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Ticker" value="${esc(O.t)}"></label>
-    <label>Stock price${O.sFrom ? ` <span class="soft">(${O.sFrom})</span>` : ''}<input id="o-s" inputmode="decimal" autocomplete="off" value="${esc(O.s ?? '')}"></label>
-    ${pair('side', O.side, O.two ? [['B', 'Buy first'], ['S', 'Sell first']] : [['B', 'Buy'], ['S', 'Sell']])}${pair('type', O.type, [['C', 'Call'], ['P', 'Put']])}
-    <label>Expires ${O.chain ? `<select id="o-exp">${[...new Set([...Object.keys(O.chain.exps), O.exp])].filter(Boolean).sort().map(e => `<option value="${e}" ${e === O.exp ? 'selected' : ''}>${fmt(e, { month: 'short', day: 'numeric', year: 'numeric' })} (${daysTo(e)} days)</option>`).join('')}</select>` : `<input type="date" id="o-exp" value="${esc(O.exp)}">`}</label>
-    ${rows ? `<label>${O.two ? (O.side === 'B' ? 'Strike you buy' : 'Strike you sell') : 'Strike'} <select id="o-k">${[...new Set([...rows.map(r => r[0]), O.k])].filter(x => x != null).sort((a, b) => a - b).map(k => `<option ${k === O.k ? 'selected' : ''} value="${k}">$${k}</option>`).join('')}</select></label>` : inp('o-k', O.two ? (O.side === 'B' ? 'Strike you buy' : 'Strike you sell') : 'Strike', O.k)}
-    ${inp('o-bid', 'Bid', O.bid)}${inp('o-ask', 'Ask', O.ask)}${inp('o-prem', O.two ? 'Its price per share' : 'Your price per share', O.prem)}${inp('o-n', O.two ? 'Spreads' : 'Contracts', O.n)}${O.two ? secondLeg() : ''}
-    ${O.note ? `<p class="wide soft sm">${esc(O.note)}</p>` : ''}`;
-  if (focus && focus !== 'o-paste') document.getElementById(focus)?.focus();
+  const f = $('#oform'); if (!f) return; const focus = document.activeElement?.id, scroll = f.querySelector('.dates')?.scrollLeft, c = O.chain, open = f.querySelector('details')?.open;
+  f.innerHTML = `<div class="ostart"><label>Stock<input id="o-t" list="o-list" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Ticker or name" value="${esc(O.t)}"><datalist id="o-list"></datalist></label>
+      <div class="onow">${O.busy ? '<span class="soft">Getting prices…</span>' : O.s ? `<b>${price(O.s)}</b> <span class="soft">${O.sFrom === 'live' ? 'live' : O.sFrom === 'typed' ? 'typed in' : 'last refresh'}</span>` : ''}</div>
+      <div class="pair two2" role="group"><button type="button" data-two="0" aria-pressed="${!O.two}">One option</button><button type="button" data-two="1" aria-pressed="${O.two}">Spread</button></div>
+      ${O.two ? '' : pair('side', O.side, [['B', 'Buy'], ['S', 'Sell']])}<label class="qty">${O.two ? 'Spreads' : 'Contracts'}<input id="o-n" type="number" min="1" max="999" value="${O.n}"></label></div>
+    ${c ? dates() + picks() + ladder() : ''}
+    ${O.t && !O.busy ? `<details class="fix" ${O.manual || open ? 'open' : ''}><summary>${c ? 'Use exact prices from Schwab' : `Enter the prices for ${esc(O.t)}`}</summary>${manualForm()}</details>` : !O.t ? pasteBox() : ''}`;
+  if (scroll != null && f.querySelector('.dates')) f.querySelector('.dates').scrollLeft = scroll; if (focus && focus !== 'o-paste') { const el = document.getElementById(focus); if (el && el !== document.activeElement) el.focus({ preventScroll: true }); }
 }
-function secondLeg() {
-  const rows = chainRows(), label = O.side === 'B' ? 'Strike you sell' : 'Strike you buy';
-  return `<p class="wide leg2">${O.side === 'B' ? 'Then sell' : 'Then buy'} a second ${O.type === 'C' ? 'call' : 'put'} with the same expiration</p>${rows ? `<label>${label} <select id="o-k2">${[...new Set([...rows.map(r => r[0]), O.k2])].filter(x => x != null && x !== O.k).sort((a, b) => a - b).map(k => `<option ${k === O.k2 ? 'selected' : ''} value="${k}">$${k}</option>`).join('')}</select></label>` : inp('o-k2', label, O.k2)}${inp('o-bid2', 'Bid', O.bid2)}${inp('o-ask2', 'Ask', O.ask2)}${inp('o-prem2', 'Its price per share', O.prem2)}`;
+const pasteBox = () => `<label class="paste">Or paste a contract from Schwab<textarea id="o-paste" rows="2" placeholder="NTLA 04/16/2027 10.00 C Bid 1.80 Ask 2.10"></textarea></label><p class="warn sm" id="o-err" hidden></p>`;
+function manualForm() {
+  const c = O.chain?.exps[O.exp];
+  return `${pasteBox()}<div class="grid">${inp('o-s', 'Stock price', O.s)}${c ? '' : `${pair('type', O.type, [['C', 'Call'], ['P', 'Put']])}<label>Expires<input type="date" id="o-exp" value="${esc(O.exp)}"></label>${inp('o-k', O.two ? `Strike you ${legWord(1)}` : 'Strike', O.k)}`}${inp('o-bid', `Bid${O.two ? `, ${money(O.k || 0)}` : ''}`, O.bid)}${inp('o-ask', `Ask${O.two ? `, ${money(O.k || 0)}` : ''}`, O.ask)}${inp('o-prem', O.two ? 'Its price' : 'Price you pay or get', O.prem)}
+    ${O.two ? `${c ? '' : inp('o-k2', `Strike you ${legWord(2)}`, O.k2)}${inp('o-bid2', `Bid${c ? `, ${money(O.k2 || 0)}` : ''}`, O.bid2)}${inp('o-ask2', `Ask${c ? `, ${money(O.k2 || 0)}` : ''}`, O.ask2)}${inp('o-prem2', 'Its price', O.prem2)}` : ''}</div>${O.chain ? '<p class="sm"><button type="button" class="act" data-auto="1">Reset to the estimated prices</button></p>' : ''}`;
+}
+function dates() {
+  const ev = (co(O.t) ? eventsOf(O.t).filter(e => e.start === e.end && daysTo(e.end) >= 0) : O.rec?.earn ? [{ title: 'Earnings', end: O.rec.earn }] : []).sort((a, b) => a.end < b.end ? -1 : 1); let told = 0;
+  return `<h3>Expires</h3><div class="dates">${Object.keys(O.chain.exps).filter(e => yearsTo(e) > 0).map(e => { let tag = ''; while (told < ev.length && ev[told].end <= e) { tag = ev[told].title; told++; } return `<button type="button" data-exp="${e}" aria-pressed="${e === O.exp}"><b>${fmt(e, { month: 'short', day: 'numeric', year: e.slice(0, 4) === thisYear() ? undefined : '2-digit' }).replace(/, (\d\d)$/, ' ’$1')}</b><span>${daysTo(e)} days</span>${tag ? `<i title="First expiration after: ${esc(tag)}">after ${esc(/earnings/i.test(tag) ? 'earnings' : /FDA/.test(tag) ? 'FDA decision' : 'event')}</i>` : ''}</button>`; }).join('')}</div>`;
+}
+// Three starting points, by how far the stock has to move.
+function picks() {
+  if (O.two || O.side === 'S') return ''; const kinds = [['Safer', .7, 'costs more, moves more like the stock'], ['Middle', .5, 'near the current price'], ['Long shot', .25, 'cheap, usually expires worthless']], out = [];
+  for (const type of ['C', 'P']) { const o = { ...O, type, two: false }, rows = chainRows(o); if (!rows) continue; const seen = new Set(), T = yearsTo(O.exp), r = O.index?.rate ?? .037, all = rows.filter(x => x[1] > 0).map(x => { const v = solveVol(type, O.s, x[0], T, r, O.chain.yield, mid(x)); return v && [x, Math.abs(bs(type, O.s, x[0], T, v, r, O.chain.yield).delta)]; }).filter(Boolean);
+    const cells = kinds.map(([n, d]) => { const best = all.reduce((a, b) => !a || Math.abs(b[1] - d) < Math.abs(a[1] - d) ? b : a, null); if (!best || Math.abs(best[1] - d) > .15 || seen.has(best[0][0])) return ''; seen.add(best[0][0]); return `<button type="button" data-pick="${type}:${best[0][0]}" aria-pressed="${O.type === type && O.k === best[0][0]}"><b>${n}</b><span>$${best[0][0]} ${type === 'C' ? 'call' : 'put'}, ${money(mid(best[0]) * 100)}</span></button>`; }).join('');
+    if (cells) out.push(`<div class="pickrow"><span>If you think it will ${type === 'C' ? 'rise' : 'fall'}</span>${cells}</div>`); }
+  return out.length ? `<h3>Quick picks</h3><div class="picksbox">${out.join('')}</div><p class="soft sm">“Safer” means it needs less of a move to pay off. You can still lose everything you pay.</p>` : '';
+}
+function ladder() {
+  const C = chainRows({ ...O, type: 'C' }), P = chainRows({ ...O, type: 'P' }); if (!C || !P) return ''; const cs = new Map(C.map(x => [x[0], x])), ps = new Map(P.map(x => [x[0], x])), all = [...new Set([...cs.keys(), ...ps.keys()])].filter(k => cs.get(k)?.[2] > 0 || ps.get(k)?.[2] > 0).sort((a, b) => a - b); if (!all.length) return '';
+  const at = all.filter(k => k <= O.s).length, half = O.more ? 40 : 5; let lo = Math.max(0, at - half), hi = Math.min(all.length, at + half); for (const k of [O.k, O.two ? O.k2 : null]) { const i = all.indexOf(k); if (i >= 0) { lo = Math.min(lo, i); hi = Math.max(hi, i + 1); } }
+  const cell = (m, k, t) => { const x = m.get(k); if (!x || !(x[2] > 0)) return '<td class="none">–</td>'; const one = O.type === t && O.k === k, two = O.two && O.type === t && O.k2 === k, tag = one ? legWord(1) : two ? legWord(2) : ''; return `<td class="${t === 'C' ? (k < O.s ? 'itm' : '') : k > O.s ? 'itm' : ''}"><button type="button" data-cell="${t}:${k}" aria-pressed="${one || two}" aria-label="${t === 'C' ? 'Call' : 'Put'} at strike ${k}, about ${price(mid(x))}">${price(mid(x))}${tag ? ` <b>${tag}</b>` : ''}</button></td>`; };
+  const rows = all.slice(lo, hi).map((k, i) => `${k > O.s && (i === 0 || all[lo + i - 1] <= O.s) ? `<tr class="spot"><td colspan="3">Stock is at ${price(O.s)}</td></tr>` : ''}<tr>${cell(cs, k, 'C')}<th scope="row">$${k}</th>${cell(ps, k, 'P')}</tr>`).join(''), warn = staleReason();
+  return `<h3>${O.two ? `Click the two options` : 'Or click any price'}</h3>${O.two ? `<div class="pair legs" role="group"><button type="button" data-leg="1" aria-pressed="${O.leg === 1}">Choosing the one you ${legWord(1)}</button><button type="button" data-leg="2" aria-pressed="${O.leg === 2}">Choosing the one you ${legWord(2)}</button></div>` : ''}
+    <div class="lwrap"><div><table class="ladder"><thead><tr><th>Calls</th><th>Strike</th><th>Puts</th></tr></thead><tbody>${rows}</tbody></table>${all.length > hi - lo ? `<button type="button" class="act sm" data-more="1">Show more strikes</button>` : O.more ? '<button type="button" class="act sm" data-more="0">Show fewer strikes</button>' : ''}
+    <p class="sm ${warn ? 'warn' : 'soft'}">${warn || `Prices are per share and estimated for now: ${O.sFrom === 'live' ? 'the live stock price' : 'the last stock price'} with option volatility saved ${ago(O.chain.at)}. Check Schwab before you order.`}</p></div><aside id="oquick"></aside></div>`;
+}
+
+/* ---------- saved trades, in this browser only ---------- */
+const trades = () => { try { return JSON.parse(store.get('cm.trades') || '[]'); } catch { return []; } };
+const tradeName = z => `${z.side === 'B' ? 'Bought' : 'Sold'} ${z.n} ${z.t} ${shortDate(z.exp)} $${z.k}${z.k2 ? `/$${z.k2}` : ''} ${z.type === 'C' ? 'call' : 'put'}${z.k2 ? ' spread' : ''}`;
+let worthNow = {};
+async function drawSaved(load) {
+  const box = $('#osaved'); if (!box) return; const all = trades(); if (!all.length) { box.innerHTML = ''; return; }
+  box.innerHTML = `<section class="saved"><h3>Your saved trades</h3><ul>${all.map((z, i) => { const v = worthNow[z.id], net = z.k2 ? z.prem - z.prem2 : z.prem, w = z.side === 'B' ? 1 : -1, pl = v != null ? (v - net) * w * 100 * z.n : null; return `<li><button type="button" class="act" data-trade="${i}">${esc(tradeName(z))}</button> <span>${yearsTo(z.exp) <= 0 ? 'Expired' : pl != null ? `about ${gain(pl)} since you saved it` : '<span class="soft">no current estimate</span>'}</span> <button type="button" class="act soft" data-drop="${i}" aria-label="Remove ${esc(tradeName(z))}">Remove</button></li>`; }).join('')}</ul></section>`;
+  if (!load) return; if (!O.index) O.index = await getJson(OPT_BASE + 'index.json').catch(() => null);
+  for (const t of [...new Set(all.map(z => z.t))]) { const [chain, live] = await Promise.all([saved(t), liveStock(t)]); if (!chain) continue; for (const z of all.filter(z => z.t === t)) { const rows = chainRows({ t, exp: z.exp, type: z.type, s: live || chain.price, chain }), a = rows?.find(r => r[0] === z.k), b = z.k2 && rows?.find(r => r[0] === z.k2); if (a && (!z.k2 || b)) worthNow[z.id] = mid(a) - (b ? mid(b) : 0); } }
+  drawSaved();
 }
 // A sensible second strike: further out, with odds of about 30% for a spread you buy, or half the first option's for one you sell.
 function suggestSecond(o = O) {
-  const rows = o.chain?.exps[o.exp]?.[o.type.toLowerCase()], a = study({ ...o, two: false }); if (!rows || !a?.g) return null; const d1 = Math.abs(a.g.delta), aim = o.side === 'B' ? Math.min(.3, d1 * .55) : d1 * .5; let best = null;
-  for (const r of rows) { if (!(r[1] > 0) || (o.type === 'C' ? r[0] <= o.k : r[0] >= o.k)) continue; const m = (r[1] + r[2]) / 2, v = solveVol(o.type, o.s, r[0], a.T, a.r, a.q, m); if (!v || m >= o.prem) continue; const gap = Math.abs(Math.abs(bs(o.type, o.s, r[0], a.T, v, a.r, a.q).delta) - aim); if (!best || gap < best.gap) best = { gap, k2: r[0], bid2: r[1], ask2: r[2], prem2: +m.toFixed(3), oi2: r[5] }; }
+  const rows = chainRows(o), a = study({ ...o, two: false }); if (!rows || !a?.g) return null; const d1 = Math.abs(a.g.delta), aim = o.side === 'B' ? Math.min(.3, d1 * .55) : d1 * .5; let best = null;
+  for (const r of rows) { if (!(r[1] > 0) || (o.type === 'C' ? r[0] <= o.k : r[0] >= o.k)) continue; const m = (r[1] + r[2]) / 2, v = solveVol(o.type, o.s, r[0], a.T, a.r, a.q, m); if (!v || m >= o.prem || m <= 0) continue; const gap = Math.abs(Math.abs(bs(o.type, o.s, r[0], a.T, v, a.r, a.q).delta) - aim); if (!best || gap < best.gap) best = { gap, k2: r[0], bid2: r[1], ask2: r[2], prem2: +m.toFixed(3), oi2: r[5] }; }
   if (best) delete best.gap; return best;
 }
 function onOptInput(e) {
   const id = e.target.id, v = e.target.value.trim(), num = v === '' ? null : Number(v.replace(/[$,]/g, ''));
   if (id === 'o-paste') {
     if (v.length < 6) return; const r = readContract(v), err = $('#o-err');
-    if (!r.k && !r.exp) { err.hidden = false; err.textContent = 'No contract found in that. Try the option symbol, like NTLA 04/16/2027 10.00 C, or fill in the boxes.'; return; }
+    if (!r.k && !r.exp) { err.hidden = false; err.textContent = 'No contract found in that. Try the option symbol, like NTLA 04/16/2027 10.00 C.'; return; }
     Object.assign(O, CLEAR, r); if (r.t) { O.t = r.t.replace(/[./]/, '-'); O.s = null; } optStock(O.t, true); return;
   }
   if (num != null && Number.isNaN(num) && !['o-t', 'o-exp'].includes(id)) return;
-  if (id === 'o-exp') { O.exp = v; O.day = null; if (O.chain) { if (!chainRows()?.some(r => r[0] === O.k)) pickStrike(); O.prem = null; fromChain(); refit(); drawForm(); } }
-  else if (id === 'o-k') { O.k = num; if (O.chain && e.target.tagName === 'SELECT') { O.prem = null; fromChain(); if (O.k === O.k2) refit(); drawForm(); } }
-  else if (id === 'o-k2') { O.k2 = num; if (O.chain && e.target.tagName === 'SELECT') { O.prem2 = null; fromChain2(); drawForm(); } }
-  else if (id === 'o-prem2') O.prem2 = num; else if (id === 'o-bid2' || id === 'o-ask2') { O[id.slice(2)] = num; if (O.bid2 != null && O.ask2 > 0) { O.prem2 = +((O.bid2 + O.ask2) / 2).toFixed(3); $('#o-prem2').value = O.prem2; } }
-  else if (id === 'o-s') { O.s = num; O.sFrom = 'typed'; } else if (id === 'o-n') O.n = Math.max(1, Math.round(num || 1)); else if (id === 'o-prem') O.prem = num;
-  else if (id === 'o-bid' || id === 'o-ask') { O[id.slice(2)] = num; if (O.bid != null && O.ask > 0) { O.prem = +((O.bid + O.ask) / 2).toFixed(3); $('#o-prem').value = O.prem; } }
+  if (id === 'o-exp') { O.exp = v; O.day = null; if (O.chain?.exps[v]) { O.manual = false; pickStrike(); O.auto = true; reprice(); drawForm(); } }
+  else if (id === 'o-k') O.k = num; else if (id === 'o-k2') O.k2 = num;
+  else if (id === 'o-n') O.n = Math.max(1, Math.round(num || 1));
+  else if (id === 'o-s') { O.s = num; O.sFrom = 'typed'; if (O.chain && O.auto && num > 0) reprice(); }
+  else if (id === 'o-prem' || id === 'o-prem2') { O[id.slice(2)] = num; O.auto = false; }
+  else if (/^o-(bid|ask)2?$/.test(id)) { const n = id.endsWith('2') ? '2' : ''; O[id.slice(2)] = num; O.auto = false; if (O['bid' + n] != null && O['ask' + n] > 0) { O['prem' + n] = +((O['bid' + n] + O['ask' + n]) / 2).toFixed(3); $('#o-prem' + n).value = O['prem' + n]; } }
   else if (id === 'o-day') O.day = num; else if (id === 'o-dv') O.dv = num; else return;
   drawOut(id === 'o-day' || id === 'o-dv');
 }
@@ -221,9 +277,14 @@ const kinds = () => `<section class="terms-ok"><h2>The four basic spreads</h2><p
 function askText(a) {
   return `Help me think through this option trade. I am looking for what could go wrong and what I might be missing, not a yes or no.\n\n${a.two ? `${spreadName(a)}, ${O.n} of them, ${O.t} ${O.exp}: buying the $${a.long.k} ${a.c ? 'call' : 'put'} at $${a.long.prem}, selling the $${a.short.k} at $${a.short.prem}, net ${a.net > 0 ? 'cost' : 'credit'} $${Math.abs(a.net).toFixed(2)} per share. Max loss $${a.maxLoss.toFixed(0)}, max gain $${a.maxGain.toFixed(0)}. I am still learning spreads.` : `${O.side === 'B' ? 'Buying' : 'Selling'} ${O.n} ${O.t} ${O.exp} $${O.k} ${a.c ? 'call' : 'put'} at $${O.prem} per share${O.bid != null && O.ask ? ` (bid ${O.bid}, ask ${O.ask})` : ''}.`} Stock at $${O.s}.\nBreakeven $${a.be.toFixed(2)} (${(a.need * 100).toFixed(1)}% move), ${a.days} days left. Implied volatility ${(a.v * 100).toFixed(0)}%${a.vol252 ? `, past-year actual volatility ${(a.vol252 * 100).toFixed(0)}%` : ''}.\nDelta ${a.g.delta.toFixed(2)}, theta ${a.g.theta.toFixed(3)}, vega ${a.g.vega.toFixed(3)}, gamma ${a.g.gamma.toFixed(3)}. Model odds of profit at expiration ${(a.pWin * 100).toFixed(0)}%.${a.ev.length ? `\nBefore expiration: ${a.ev.map(e => `${e.title} (${e.end})`).join(', ')}.` : ''}\n\nPlease check recent news on ${O.t} first.`;
 }
+function quick(a) {
+  const q = $('#oquick'); if (!q) return; if (!a?.g) { q.innerHTML = ''; return; }
+  const f = (n, v) => `<div><dt>${n}</dt><dd>${v}</dd></div>`;
+  q.innerHTML = `<h4>${a.two ? `${spreadName(a)}: $${a.long.k} and $${a.short.k}` : `${O.side === 'B' ? 'Buy' : 'Sell'} the $${O.k} ${a.c ? 'call' : 'put'}`}</h4><dl class="facts">${f(a.net > 0 ? 'You pay' : 'You collect', money(a.cost))}${f('Breakeven', `${price(a.be)} (${(a.need > 0 ? '+' : '−') + p1(a.need, 0)})`)}${f('Odds of any profit', p1(a.pWin, 0))}${f('Most you can lose', endless(a.maxLoss))}${f('Most you can make', endless(a.maxGain))}</dl><button type="button" class="solid" data-full="1">See the full breakdown</button>`;
+}
 function drawOut(controlsOnly) {
-  const o = $('#oout'); if (!o) return; const a = study(), L = $('#olink');
-  if (!a) { o.innerHTML = `<div class="ohint"><p>${O.t ? O.two ? 'Fill in both strikes and prices to see the breakdown.' : 'Fill in the strike, expiration and price to see the breakdown.' : 'Start with a ticker.'}</p>${O.index?.tickers ? `<p class="soft sm">Delayed prices are ready for: ${O.index.tickers.map(t => `<button class="act" data-opt="${t}">${t}</button>`).join(' ')}</p>` : ''}</div>`; return; }
+  const o = $('#oout'); if (!o) return; const a = study(); if (!controlsOnly) quick(a); 
+  if (!a) { o.innerHTML = `<div class="ohint"><p>${O.busy ? 'Getting prices…' : O.t ? O.two ? 'Fill in both strikes and prices to see the breakdown.' : 'Fill in the strike, expiration and price to see the breakdown.' : 'Pick a stock to start. The rest fills in by itself.'}</p>${O.index?.tickers ? `<p class="soft sm">Popular: ${(O.index.core || O.index.tickers).slice(0, 29).map(t => `<button class="act" data-opt="${t}">${t}</button>`).join(' ')}. ${O.index.tickers.length} stocks and funds have prices ready.</p>` : ''}</div>`; return; }
   if (a.over) { o.innerHTML = '<div class="ohint"><p>That expiration has passed. Pick a later date.</p></div>'; return; }
   if (a.odd) { o.innerHTML = '<div class="ohint"><p>These two prices do not make sense together. The option closer to the money should cost more, and the difference should be less than the gap between the strikes. Check both prices.</p></div>'; return; }
   if (a.bad) { o.innerHTML = `<div class="ohint"><p>These numbers do not fit together. With the stock at ${price(O.s)}, the ${price(a.k)} option should cost at least ${price(a.floor)}. Check the stock price, strike and option price.</p></div>`; return; }
@@ -237,33 +298,55 @@ function drawOut(controlsOnly) {
     <section class="terms-ok"><h2>Profit or loss by stock price</h2><p class="soft sm okey"><i class="l1"></i>On the day you choose <i class="l2"></i>At expiration <i class="l3"></i>Breakeven. The dashed line is the stock now.</p><div id="ochart">${chart(a)}</div>
       <div class="sliders"><label><span id="oday">${dayLabel(a)}</span><input type="range" id="o-day" min="0" max="${D}" value="${O.day ?? 0}"></label><label><span id="odv">${dvLabel()}</span><input type="range" id="o-dv" min="${-Math.round(Math.min(80, a.v * 70))}" max="60" value="${O.dv}"></label></div></section>
     <section class="terms-ok"><h2>What if</h2><p class="soft sm">Your profit or loss if the stock reaches each price by each date, with volatility unchanged.</p>${scenarios(a)}</section>${neighbors(a)}${a.two ? kinds() : ''}
-    <p class="oacts"><button type="button" id="o-copy">Copy for Claude</button> <button type="button" id="o-share">Copy a link to this trade</button></p><p class="soft sm">These are estimates from a standard formula (Black-Scholes). It assumes smooth price moves and no early exercise, so it is weakest around sudden news, dividends and deep in-the-money puts. The odds come from the option’s own price, not a forecast. Schwab’s Greeks can differ slightly. For research, not advice.</p>`;
+    <p class="oacts"><button type="button" id="o-save">Save this trade</button> <button type="button" id="o-copy">Copy for Claude</button> <button type="button" id="o-share">Copy a link to this trade</button></p><p class="soft sm">These are estimates from a standard formula (Black-Scholes). It assumes smooth price moves and no early exercise, so it is weakest around sudden news, dividends and deep in-the-money puts. The odds come from the option’s own price, not a forecast. Schwab’s Greeks can differ slightly. For research, not advice.</p>`;
   annotate(o); if (now) document.getElementById(now)?.focus({ preventScroll: true });
 }
 const dayLabel = a => { const d = O.day ?? 0; return `Date: ${d === 0 ? 'today' : d >= Math.round(a.T * 365) ? 'expiration' : shortDate(new Date(Date.now() + d * DAY).toISOString())}`; };
 const dvLabel = () => `Expected swings (IV): ${O.dv === 0 ? 'unchanged' : `${O.dv > 0 ? 'up' : 'down'} ${Math.abs(O.dv)} points`}`;
 
 /* ---------- wiring ---------- */
-const optFromHash = () => location.hash.startsWith('#options') ? decodeURIComponent(location.hash).split('/').slice(1) : null;
+const optFromHash = () => location.hash.startsWith('#options') ? decodeURIComponent(location.hash).split('/').slice(1) : null, tickerOk = t => /^[A-Z][A-Z-]{0,6}$/.test(t || '');
 async function enterOptions() {
-  render(); const h = optFromHash() || []; if (O.index === undefined) O.index = await getJson(OPT_BASE + 'index.json').catch(() => null);
-  if (!/^[A-Z][A-Z-]{0,6}$/.test(h[0] || '')) { drawForm(); drawOut(); return; }
+  render(); const h = optFromHash() || []; drawSaved(true); loadIndex().catch(() => { }); if (!O.index) O.index = await getJson(OPT_BASE + 'index.json').catch(() => null);
+  if (!tickerOk(h[0])) { drawForm(); drawOut(); return; }
   const full = /^\d{4}-\d\d-\d\d$/.test(h[1] || '') && +h[2] > 0 && /^[CP]$/.test(h[3]) && /^[BS]$/.test(h[4]);
-  if (full) Object.assign(O, CLEAR, { two: +h[7] > 0, k2: +h[7] || null, prem2: +h[8] || null, exp: h[1], k: +h[2], type: h[3], side: h[4], prem: +h[5] > 0 ? +h[5] : null, n: Math.max(1, +h[6] | 0), s: null });
+  // A shared link opens the same trade at today's prices.
+  if (full) Object.assign(O, CLEAR, { two: +h[7] > 0, k2: +h[7] || null, exp: h[1], k: +h[2], type: h[3], side: h[4], n: Math.max(1, +h[6] | 0), s: null, ...(O.index?.tickers.includes(h[0]) ? {} : { prem: +h[5] || null, prem2: +h[8] || null }) });
   if (full || O.t !== h[0]) optStock(h[0], full); else { drawForm(); drawOut(); }
 }
-document.addEventListener('input', e => { if (e.target.closest?.('#opt') && !['o-t', 'o-exp', 'o-k', 'o-k2'].includes(e.target.id)) onOptInput(e); });
-document.addEventListener('change', e => { if (!e.target.closest?.('#opt')) return; if (e.target.id === 'o-t') { const t = e.target.value.trim().toUpperCase().replace(/[./]/, '-'); if (/^[A-Z][A-Z-]{0,6}$/.test(t) && t !== O.t) optStock(t); } else if (['o-exp', 'o-k', 'o-k2'].includes(e.target.id)) onOptInput(e); });
+const chooseStock = v => { const s = v.trim().toUpperCase().replace(/[./]/, '-'), hit = Q.index?.stocks.find(x => x[0] === s) || (O.index?.tickers.includes(s) && [s]) || matches(v)[0], t = hit?.[0] || (tickerOk(s) ? s : null); if (t && t !== O.t) optStock(t); else if (t) $('#o-t').value = t; };
+document.addEventListener('input', e => {
+  if (!e.target.closest?.('#opt')) return;
+  if (e.target.id === 'o-t') { const v = e.target.value; if (e.inputType === undefined || e.inputType === 'insertReplacementText') return chooseStock(v); $('#o-list').innerHTML = matches(v).map(([t, n]) => `<option value="${esc(t)}">${esc(n)}</option>`).join(''); return; }
+  if (!['o-exp', 'o-k', 'o-k2'].includes(e.target.id)) onOptInput(e);
+});
+document.addEventListener('change', e => { if (!e.target.closest?.('#opt')) return; if (e.target.id === 'o-t') { if (e.target.value.trim()) chooseStock(e.target.value); } else if (['o-exp', 'o-k', 'o-k2'].includes(e.target.id)) onOptInput(e); });
 document.addEventListener('submit', e => { if (e.target.id === 'oform') { e.preventDefault(); document.activeElement?.blur(); } });
-document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'o-t') e.target.blur(); });
+document.addEventListener('focusin', e => { if (e.target.id === 'o-t') e.target.select(); });
+const redraw = () => { drawForm(); drawOut(); };
 document.addEventListener('click', async e => {
-  const b = e.target.closest?.('button'); if (!b) return;
-  if (b.dataset.set) { const [k, v] = b.dataset.set.split(':'); if (O[k] === v) return; O[k] = v; if (k === 'type' && O.chain) { if (!chainRows()?.some(r => r[0] === O.k)) pickStrike(); O.prem = null; fromChain(); } if (O.chain) refit(); drawForm(); drawOut(); }
-  else if (b.dataset.two) { O.two = b.dataset.two === '1'; if (O.two && !(O.k2 > 0)) refit(); drawForm(); drawOut(); }
-  else if (b.dataset.tospread) { O.two = true; refit(); drawForm(); drawOut(); $('#oform').scrollIntoView({ block: 'start' }); }
-  else if (b.dataset.kind) { [O.side, O.type] = b.dataset.kind; O.two = true; if (O.chain) { pickStrike(); O.prem = null; fromChain(); refit(); } drawForm(); drawOut(); $('#oout').scrollIntoView({ block: 'start' }); }
-  else if (b.dataset.strike) { if (O.two) { O.k2 = +b.dataset.strike; O.prem2 = null; fromChain2(); } else { O.k = +b.dataset.strike; O.prem = null; fromChain(); } drawForm(); drawOut(); }
-  else if (b.dataset.opt) location.hash = 'options/' + b.dataset.opt;
+  const b = e.target.closest?.('button'); if (!b || !b.closest('#opt')) return; const d = b.dataset;
+  if (d.set) { const [k, v] = d.set.split(':'); if (O[k] === v) return; O[k] = v; if (O.chain && !O.manual) { if (!chainRows()?.some(r => r[0] === O.k)) pickStrike(); O.auto = true; reprice(); if (O.two) refit(); } redraw(); }
+  else if (d.exp) { O.exp = d.exp; O.day = null; O.dv = 0; O.auto = true; if (!chainRows()?.some(r => r[0] === O.k && r[2] > 0)) pickStrike(); reprice(); if (O.two) refit(); redraw(); }
+  else if (d.pick) { const [t, k] = d.pick.split(':'); Object.assign(O, { type: t, k: +k, auto: true }); reprice(); redraw(); }
+  else if (d.cell) {
+    const [t, k] = d.cell.split(':'); O.auto = true; if (O.type !== t) { O.type = t; O.k = +k; fromChain(); if (O.two) { refit(); O.leg = 2; } }
+    else if (O.two && O.leg === 2) { if (+k !== O.k) { O.k2 = +k; reprice(); } } else { O.k = +k; if (O.k === O.k2) O.k2 = null; reprice(); if (O.two) { if (O.k2 == null) refit(); O.leg = 2; } }
+    // For a spread, the side follows from the strikes: whichever is bought and sold stays as labelled.
+    redraw();
+  }
+  else if (d.full) $('#oout').scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  else if (d.leg) { O.leg = +d.leg; drawForm(); }
+  else if (d.more) { O.more = d.more === '1'; drawForm(); }
+  else if (d.auto) { O.auto = true; if (O.sFrom === 'typed') O.sFrom = 'last refresh'; reprice(); redraw(); }
+  else if (d.two) { O.two = d.two === '1'; O.leg = 2; if (O.two && O.chain) { O.auto = true; reprice(); if (!(O.k2 > 0)) refit(); } redraw(); }
+  else if (d.tospread) { O.two = true; O.leg = 2; refit(); redraw(); $('#oout').scrollIntoView({ block: 'start' }); }
+  else if (d.kind) { [O.side, O.type] = d.kind; O.two = true; O.leg = 2; O.auto = true; if (O.chain) { pickStrike(); reprice(); refit(); } redraw(); $('#oout').scrollIntoView({ block: 'start' }); }
+  else if (d.strike) { O.auto = true; if (O.two) O.k2 = +d.strike; else O.k = +d.strike; reprice(); redraw(); }
+  else if (d.opt) { if (location.hash === '#options/' + d.opt) optStock(d.opt); else location.hash = 'options/' + d.opt; }
+  else if (d.trade) { const z = trades()[+d.trade]; if (z) { Object.assign(O, CLEAR, { exp: z.exp, k: z.k, type: z.type, side: z.side, n: z.n, two: !!z.k2, k2: z.k2 || null, s: null }); optStock(z.t, true); } }
+  else if (d.drop) { const all = trades(); all.splice(+d.drop, 1); store.set('cm.trades', all.length ? JSON.stringify(all) : ''); drawSaved(); }
+  else if (b.id === 'o-save') { const z = { id: Date.now(), t: O.t, exp: O.exp, k: O.k, type: O.type, side: O.side, n: O.n, prem: O.prem, ...(O.two ? { k2: O.k2, prem2: O.prem2 } : {}) }, all = [z, ...trades()].slice(0, 30); store.set('cm.trades', JSON.stringify(all)); worthNow[z.id] = O.two ? O.prem - O.prem2 : O.prem; drawSaved(); b.textContent = trades().some(x => x.id === z.id) ? 'Saved in this browser' : 'Saving is blocked in this browser'; }
   else if (b.id === 'o-copy' || b.id === 'o-share') {
     const a = study(), text = b.id === 'o-copy' ? askText(a) : `${location.origin}${location.pathname}#options/${O.t}/${O.exp}/${O.k}/${O.type}/${O.side}/${O.prem}/${O.n}${O.two ? `/${O.k2}/${O.prem2}` : ''}`, was = b.textContent;
     try { await navigator.clipboard.writeText(text); b.textContent = b.id === 'o-copy' ? 'Copied. Paste it into Claude' : 'Link copied'; } catch { b.textContent = 'Copying is blocked in this browser'; } setTimeout(() => { b.textContent = was; }, 2500);

@@ -85,10 +85,16 @@ def main():
     rate = u.num(close["^IRX"].dropna().iloc[-1])
     OUT.mkdir(exist_ok=True)
 
+    limited = []
+
     def one(t):
+        if len(limited) >= 8:  # Yahoo has had enough for now
+            return 0, 0
         try:
             return fetch(t, close[t].dropna(), 14 if t in core else 9)
         except Exception as e:
+            if "RateLimit" in type(e).__name__:
+                limited.append(t)
             print(f"{t}: {type(e).__name__}: {str(e)[:120]}", file=sys.stderr)
             return 0, 0
     with ThreadPoolExecutor(3) as ex:
