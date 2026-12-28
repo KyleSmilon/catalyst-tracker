@@ -1,8 +1,10 @@
 """Daily radar for small, lesser-known US companies that are starting to climb. Writes data/radar.json.
 
-The rule was fixed before looking at live names and tested on 2023 to 2026 (see README). It ranks companies on five
-things in equal parts: sales growth, closeness to the 52-week high, steadiness, no single-day spikes, and how much of
-their industry is climbing too. It is a screen, not a forecast.
+Two lists, both limited to innovation sectors and to companies whose sales grew at least 20%:
+- early: strong over three months but not over the past year, so the market may only be starting to notice.
+- steady: the 25 best on sales growth, closeness to the 52-week high, steadiness, no single-day spikes, and how much of
+  their industry is climbing too, in equal parts.
+Both were tested on 2023 to 2026 (see README). They are screens, not forecasts.
 """
 import datetime as dt, json, os, re, sys, time, urllib.parse
 import xml.etree.ElementTree as ET
@@ -17,7 +19,10 @@ import update as u
 FILE = u.ROOT / "data/radar.json"
 CAP_LOW, CAP_HIGH = 100e6, 5e9
 SKIP = {"Shell Companies", "Asset Management", "Closed-End Fund - Debt", "Closed-End Fund - Equity", "Closed-End Fund - Foreign"}
-JOIN, LEAVE, POOL = 25, 60, 45
+JOIN, LEAVE, POOL = 25, 60, 40
+OUT_SECTORS = {"Financial Services", "Real Estate", "Consumer Defensive"}
+OUT_INDUSTRIES = re.compile("Marine|Oil & Gas|Airlines|Restaurants|Retail|Lodging|Resorts|Residential|Apparel|Auto & Truck Dealer|Thermal|Coking|Trucking|Railroads|Staffing|Waste|Rental"
+                            "|Broadcasting|Publishing|Medical Care|Telecom|Travel|Footwear|Department|Luxury|Leisure|Utilities.Regulated|Lumber|Paper|Building")
 REV = ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "RevenueFromContractWithCustomerIncludingAssessedTax"]
 SHARES = ["WeightedAverageNumberOfDilutedSharesOutstanding", "WeightedAverageNumberOfSharesOutstandingBasic"]
 
@@ -46,7 +51,7 @@ def universe():
                 off += 250
                 if len(got) < 250:
                     break
-    return pd.DataFrame(rows).dropna(subset=["cap"]).drop_duplicates("t")
+    return pd.DataFrame(rows).dropna(subset=["cap"]).query("@CAP_LOW <= cap <= @CAP_HIGH").drop_duplicates("t")
 
 
 def prices(ts):
@@ -107,11 +112,14 @@ def features(un, c, v):
     r, dv, last = p.pct_change(fill_method=None), p * v[un.index], p.iloc[-1]
     x = un.copy()
     x["p"], x["r3"], x["r6"] = last, last / p.iloc[-64] - 1, last / p.iloc[-127] - 1
+    x["r12"] = p.iloc[-22] / p.bfill().iloc[0] - 1
     x["hi"], x["ext"] = last / p.max(), last / p.iloc[-200:].mean()
     x["smooth"], x["spike"] = (r.iloc[-63:] > 0).mean(), r.iloc[-63:].max()
     x["dv"], x["days"] = dv.iloc[-50:].mean(), p.notna().sum()
     x = x[(x.p >= 1) & (x.dv >= 1e6) & (x.days >= 235) & x.r6.notna()].copy()
     n = x.groupby("ind").p.transform("size")
+    x["fresh3"], x["past12"] = x.r3.rank(pct=True), x.r12.rank(pct=True)
+    x["new"] = ~x.sec.isin(OUT_SECTORS) & ~x.ind.str.contains(OUT_INDUSTRIES)
     x["breadth"] = x.groupby("ind").ext.transform(lambda s: (s > 1).mean()).where(n >= 5)
     return x
 
@@ -121,10 +129,10 @@ def groups(x, c):
     then, avg = c.iloc[-64], c.iloc[-251:-63].mean()
     x = x.assign(was=(then[x.index] > avg[x.index]).astype(float))
     g = x.groupby("ind").agg(n=("p", "size"), now=("breadth", "first"), was=("was", "mean"), r3=("r3", "median"), growth=("g", "median"))
-    g = g[(g.n >= 8) & (g.now >= 0.5)]
+    g = g[(g.n >= 8) & (g.r3 > 0)]
     g["change"] = g.now - g.was
     g = g.sort_values("change", ascending=False).head(10)
-    return [{"name": i, **{k: u.num(round(float(r[k]), 4)) for k in ("n", "now", "was", "r3", "growth")}} for i, r in g.iterrows()]
+    return [{"name": i, **{k: u.num(round(float(r[k]), 4)) for k in ("n", "now", "was", "r3", "growth")}} for i, r in g.iterrows() if r.change > 0]
 
 
 def insiders(sub, cik):
@@ -177,7 +185,7 @@ PROMPT = """You help a private investor see which business trends sit behind a l
 Find the real-world trends that connect the companies, such as "grid equipment for data centers". Do not use broad sectors such as "technology" or "healthcare". A trend needs at least 2 companies whose descriptions clearly fit. Give 2 to 6 trends, strongest first, and leave companies out rather than force them in. Reuse a name from "previousTrends" when it is the same trend.
 
 Rules: plain English a newcomer can follow, short sentences, no hype. Never tell the reader to buy or sell, and never predict a price. "whyNow" is your reading of what may be driving demand: word it as a possibility, and do not state facts, numbers or events that are not in the JSON. "risk" is the most likely way this trend disappoints. "phrase" is a 2 to 4 word term that companies in this trend would use in their own SEC filings, specific enough to track, lowercase letters only.
-"companies" explains what each company sells in at most 14 words, for every ticker given, without marketing language.
+"companies" must have an entry for EVERY ticker given, including those in no trend: what the company sells, in at most 14 words, without marketing language.
 
 Reply with JSON only: {"trends": [{"name": "max 6 words", "what": "max 30 words", "whyNow": "max 40 words", "risk": "max 30 words", "phrase": "", "tickers": []}], "companies": {"TICKER": "what it sells"}}
 
@@ -204,7 +212,7 @@ def mentions(phrase):
     """Company filings using a phrase in the past 90 days, against the same 90 days a year earlier."""
     def count(end):
         q = urllib.parse.urlencode({"q": f'"{phrase}"', "forms": "10-Q,10-K,8-K", "dateRange": "custom", "startdt": (end - dt.timedelta(days=90)).isoformat(), "enddt": end.isoformat()})
-        t = u.get_json("https://efts.sec.gov/LATEST/search-index?" + q)["hits"]["total"]
+        t = retry(lambda: u.get_json("https://efts.sec.gov/LATEST/search-index?" + q)["hits"]["total"], 3)
         time.sleep(0.3)
         return None if t.get("relation") == "gte" else t["value"]
     return {"now": count(u.TODAY), "yearAgo": count(u.TODAY - dt.timedelta(days=364))}
@@ -247,16 +255,21 @@ def main():
     ranks = {k: x[k].rank(pct=True) for k in ("g", "hi", "smooth", "breadth")}
     ranks["calm"] = 1 - x.spike.rank(pct=True)
     x["score"] = sum(ranks.values()) / 5
-    ok = x[(x.g >= 0.2) & (x.rev > 5e6) & (x.ext > 1) & (x.r6 > 0) & x.score.notna()].sort_values("score", ascending=False)
+    x = x.assign(new=x.new.astype(bool))
+    ok = x[x.new & (x.g >= 0.2) & (x.rev > 5e6) & (x.ext > 1) & (x.r6 > 0) & x.score.notna()].sort_values("score", ascending=False)
     order = {t: k + 1 for k, t in enumerate(ok.index)}
-    old = [n["t"] for n in prev.get("names", [])]
-    names = [t for t in ok.index if order[t] <= JOIN or (t in old and order[t] <= LEAVE)]
-    pool = list(ok.index[:POOL]) + [t for t in names if order[t] > POOL]
+    old = {n["t"]: n["lane"] for n in prev.get("names", [])}
+    fast = x[x.new & (x.g >= 0.2) & (x.rev > 5e6) & (x.ext > 1)]
+    early = fast[(fast.fresh3 >= 0.7) & (fast.past12 <= 0.6) & (fast.hi >= 0.7)].index
+    early = [t for t in fast.sort_values("fresh3", ascending=False).index if t in early or (old.get(t) == "early" and fast.fresh3[t] >= 0.5)]
+    steady = [t for t in ok.index if t not in early and (order[t] <= JOIN or (old.get(t) == "steady" and order[t] <= LEAVE))]
+    names, lane = early + steady, {**{t: "early" for t in early}, **{t: "steady" for t in steady}}
+    pool = names + [t for t in ok.index[:POOL] if t not in names]
     today = c.index[-1].date().isoformat()
     joined = {e["t"]: e["date"] for e in log if not e.get("left")}
     for t in names:
         if t not in joined:
-            log.append({"t": t, "name": x.loc[t, "name"], "date": today, "price": round(float(x.p[t]), 2)})
+            log.append({"t": t, "name": x.loc[t, "name"], "lane": lane[t], "date": today, "price": round(float(x.p[t]), 2)})
             joined[t] = today
     for e in log:
         if not e.get("left") and e["t"] not in names:
@@ -265,7 +278,7 @@ def main():
     for t in pool:
         r = x.loc[t]
         rows.append({"t": t, "name": r["name"], "ind": r.ind, "cap": r.cap, "price": round(float(r.p), 2), "g": u.num(r.g), "rev": r.rev, "per": r.per, "r3": u.num(r.r3), "r6": u.num(r.r6),
-                     "hi": u.num(r.hi), "issued": u.num(r.issued), "dv": r.dv, "score": round(float(r.score), 3), "parts": {k: round(float(ranks[k][t]), 2) for k in ranks},
+                     "hi": u.num(r.hi), "issued": u.num(r.issued), "dv": r.dv, "spike": u.num(r.spike), "ext": u.num(r.ext), "r12": u.num(r.r12), "lane": lane.get(t),
                      "spark": [round(float(p), 2) for p in c[t].dropna().iloc[-126::3]], **enrich(t, r, int(r.cik))})
     ts, about = prev.get("trends", []), {}
     key, err = os.environ.get("ANTHROPIC_API_KEY"), None
@@ -283,11 +296,11 @@ def main():
     for r in rows:
         r["does"], r["listed"], r["joined"] = about.get(r["t"]), r["t"] in names, joined.get(r["t"])
         r.pop("about", None)
-    out = {"updatedAt": u.iso(), "priceDate": today, "screened": len(x), "passed": len(ok), "groups": groups(x, c), "trends": ts, "trendsError": err,
+    out = {"updatedAt": u.iso(), "priceDate": today, "screened": len(x), "passed": len(ok), "groups": groups(x[x.new], c), "trends": ts, "trendsError": err,
            "names": [r for r in rows if r["listed"]], "next": [{k: r.get(k) for k in ("t", "name", "does", "g", "r3", "cap", "price")} for r in rows if not r["listed"]],
            "log": score_log(log, c)[-600:]}
     FILE.write_text(json.dumps(out, separators=(",", ":"), allow_nan=False, default=float))
-    print(f"{len(x)} screened, {len(ok)} passed, {len(names)} listed, {len(ts)} trends")
+    print(f"{len(x)} screened, {len(ok)} passed, {len(early)} early, {len(steady)} steady, {len(ts)} trends")
 
 
 if __name__ == "__main__":
