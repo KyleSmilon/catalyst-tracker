@@ -3,7 +3,7 @@
 Nothing here changes the live watchlist. It writes out/watchlist.json and out/body.md, and the workflow turns those
 into a pull request. Every edit must quote its source, and the quote is checked against the source text in code.
 """
-import copy, datetime as dt, html, json, os, re, sys
+import copy, datetime as dt, json, os, re, sys
 
 import update as u
 
@@ -24,6 +24,7 @@ Rules:
 - "result" is a short factual note of what happened, such as "Approved March 10, 2027", and removes the event from the calendar. Use it only when the event has happened or been cancelled.
 - Dates are YYYY-MM-DD. For a window, give its first and last day (H1 2027 is 2027-01-01 to 2027-06-30). "cashUntil" is the earliest date in the company's guidance (into the second half of 2028 is 2028-07-01).
 - "raised" is only for money raised after the balance sheet date given.
+- Length limits, in characters: "label" 40 (a short date such as "H1 2027" or "By mid-2027"), "statedRunway" 40, "title" 60, "result" 140, "good" and "bad" 160, "note" 160, "why" 280. Longer text is rejected.
 - "why" is one plain sentence for the owner of the page. No advice, no price predictions.
 
 Reply with JSON only: {"edits": [...]}. Each edit is one of:
@@ -35,27 +36,12 @@ certainty is one of: confirmed, company target, company estimate, unconfirmed.
 """
 
 
-def plain(raw):
-    t = raw.decode("utf-8", "replace")
-    t = re.sub(r"(?is)<(script|style|ix:header)\b.*?</\1>", " ", t)
-    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", t))).strip()
-
-
-def filing_text(url):
-    """The filing itself plus its press release, if it has one."""
-    folder, main = url.rsplit("/", 1)
-    names = [i["name"] for i in u.get_json(folder + "/index.json")["directory"]["item"]]
-    extra = [n for n in names if n != main and re.search(r"\.html?$", n, re.I) and re.search(r"ex[-_]?99|press|release", n, re.I)]
-    parts = [plain(u.get(url))[:6000]] + [plain(u.get(f"{folder}/{n}"))[:24000] for n in extra[:2]]
-    return "\n".join(parts)
-
-
 def sources_for(tk, d, alerts, reviewed):
     out = []
     recent = [f for f in d.get("filings") or [] if f["form"].startswith("8-K") and f["id"] not in reviewed
               and (u.TODAY - dt.date.fromisoformat(f["date"])).days <= LOOK_BACK_DAYS]
     for f in recent[:MAX_FILINGS]:
-        out.append({"id": f["id"], "kind": "filing", "name": f"{f['form']}, {f['what']}", "date": f["date"], "url": f["url"], "text": filing_text(f["url"])})
+        out.append({"id": f["id"], "kind": "filing", "name": f"{f['form']}, {f['what']}", "date": f["date"], "url": f["url"], "text": u.filing_text(f["url"])})
     for a in alerts:
         if a["ticker"] == tk and a["kind"] in ("News", "Trial") and a["id"] not in reviewed:
             heads = [n["title"] for n in d.get("news") or [] if n["topic"] and a["title"].startswith(n["topic"])] if a["kind"] == "News" else []
@@ -99,7 +85,7 @@ def apply(cfg, tk, e, sources):
             raise ValueError("unexpected fields")
         for k, v in d.items():
             if not CHECKS[k](v):
-                raise ValueError(f"bad value for {k}")
+                raise ValueError(f"bad value for {k}: {str(v)[:120]!r}")
     name = next(c["name"] for c in cfg["companies"] if c["ticker"] == tk)
     if e.get("type") == "event":
         c = next((c for c in cfg["catalysts"] if c["id"] == e.get("id") and c["ticker"] == tk), None)
