@@ -3,7 +3,8 @@
   "settings": {
     "githubIssueAlerts": true,
     "aiModel": "claude-haiku-5-5",
-    "aiMinHoursBetweenBriefs": 4
+    "aiMinHoursBetweenBriefs": 4,
+    "optionTickers": ["SPY", "QQQ", "IWM", "KRE", "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "AMD", "PLTR", "SOFI", "HOOD", "COIN", "INTC", "MU", "OZK"]
   },
   "sectors": {
     "gene": {"label": "Gene editing", "question": "Do approvals turn into real sales before the cash runs out?"},
