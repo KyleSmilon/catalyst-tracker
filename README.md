@@ -1,6 +1,14 @@
-# Catalyst HQ
+# Catalyst Map
 
 A self-updating tracker for gene-editing and quantum stocks. Plain HTML, CSS and JS, with a scheduled GitHub job that refreshes the data. For research, not investment advice.
+
+## Read the page
+
+Each company is a row on one timeline. Marks are events: filled is confirmed, hollow is a target, a long shape is a window, and bigger matters more. The black line shows how long the cash lasts, and the striped area is after it runs out. Click a row for the decision, the case and the evidence.
+
+- **Usual swing** is 0.8 x the past month's daily volatility x the square root of the trading days ahead. The page compares it with the options price to show whether traders are paying extra for an event.
+- **On its own** means a stock is at least 3 points, and 1.5 normal daily moves, away from its group's median. Companies marked `yardstick` in the watchlist are left out.
+- **`cashUntil`** in the watchlist is the earliest date in the company's own cash guidance. Update it with `statedRunway` after each earnings report.
 
 ## Put it online
 

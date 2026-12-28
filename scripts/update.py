@@ -232,7 +232,12 @@ TOPICS = [("FDA rejection or hold", r"complete response letter|\bCRL\b|clinical 
 NOISE = re.compile(r"class action.*(remind|deadline|alert|encourage|investors who)|shareholder alert|law (firm|offices)", re.I)
 
 
-def parse_news(xml):
+# Quote pages and auto-written filler that say nothing new.
+FILLER = re.compile(r"stock price|price forecast|quote (&|and) history|competitors|options chain|option chain|stock chart|returns chart|market cap\b|tokenized|price performance"
+                    r"|should you buy|heavily shorted|short-targeted|most shorted|to research|support, eyes|\d+\.\d+ (put|call)|stock:? (EUR|USD)", re.I)
+
+
+def parse_news(xml, name=""):
     out, seen = [], set()
     for it in ET.fromstring(xml).iter("item"):
         title, src = (it.findtext("title") or "").strip(), (it.findtext("source") or "").strip()
@@ -243,18 +248,18 @@ def parse_news(xml):
             when = parsedate_to_datetime(it.findtext("pubDate"))
         except Exception:
             continue
-        if not key or key in seen or NOISE.search(title) or (NOW - when).days > 7:
+        if not key or key in seen or NOISE.search(title) or FILLER.search(title) or name.lower() not in title.lower() or (NOW - when).days > 7:
             continue
         seen.add(key)
         topic = next(((n, tone) for n, rx, tone in TOPICS if re.search(rx, title, re.I)), None)
         out.append({"title": title[:220], "source": src, "url": it.findtext("link"), "at": iso(when.astimezone(dt.timezone.utc)),
                     "topic": topic[0] if topic else None, "tone": topic[1] if topic else None})
-    return sorted(out, key=lambda n: n["at"], reverse=True)[:15]
+    return sorted(out, key=lambda n: (n["topic"] is not None, n["at"]), reverse=True)[:12]
 
 
-def fetch_news(query):
+def fetch_news(query, name):
     q = urllib.parse.urlencode({"q": f"{query} when:7d", "hl": "en-US", "gl": "US", "ceid": "US:en"})
-    return parse_news(get("https://news.google.com/rss/search?" + q))
+    return parse_news(get("https://news.google.com/rss/search?" + q), name)
 
 
 # ---------- alerts ----------
@@ -310,6 +315,7 @@ def build_alerts(cfg, cur, prev):
             srcs = {n["source"] for n in ns}
             if len(srcs) < 2:
                 continue  # one outlet alone is not enough to raise an alert
+            ns.sort(key=lambda n: n["at"], reverse=True)
             newest, first = ns[0], ns[-1]
             sev = "high" if topic.startswith("FDA rej") or topic in ("Safety problem", "FDA approval") else "medium"
             week = dt.date.fromisoformat(first["at"][:10]).isocalendar()
@@ -448,7 +454,7 @@ def main():
             k["liquid"] += r["amount"]
             k["note"] = r["note"]
             k["runwayMonths"] = round(k["liquid"] / k["burn12m"] * 12) if k["burn12m"] > 0 else None
-        attempt("Google News", tk, "news", lambda: fetch_news(co["newsQuery"]))
+        attempt("Google News", tk, "news", lambda: fetch_news(co["newsQuery"], co.get("newsName") or co["name"].split()[0]))
         if co["trials"]:
             attempt("ClinicalTrials.gov", tk, "trials", lambda: fetch_trials(co["trials"]))
         time.sleep(0.3)
