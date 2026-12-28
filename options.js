@@ -72,7 +72,7 @@ function fromChain() { const x = chainRows()?.find(r => r[0] === O.k); if (!x) {
 
 /* ---------- the form ---------- */
 function optionsView() {
-  return `<div id="opt"><h2 class="opt-h">Check an option</h2><p class="soft opt-sub">Pick a contract, or paste one from Schwab. Everything stays in your browser.</p>
+  return `<div id="opt"><h2 class="opt-h">Check an option</h2><p class="soft opt-sub">Pick a contract, or paste one from Schwab. The details you enter stay in your browser.</p>
     <main class="opt"><form id="oform" class="oform"></form><div id="oout"></div></main></div>`;
 }
 const inp = (id, label, val, extra = '') => `<label>${label}<input id="${id}" inputmode="decimal" autocomplete="off" value="${esc(val ?? '')}" ${extra}></label>`;
@@ -118,7 +118,7 @@ function study() {
   return { T, r, q, v, g, be, pWin, days, w, x, c, vol21, vol252, calm, ev, at, worthless: 1 - g.itm, need: be / s - 1, cost: prem * 100 * n, usual: calm ? .8 * calm * Math.sqrt(T) : null };
 }
 function optLead(a) {
-  const { c, w, be, need, pWin, cost } = a, dir = c === (w > 0) ? 'above' : 'below', what = `${esc(O.t)} must ${need * (dir === 'above' ? 1 : -1) > 0 ? 'move to' : 'stay'} ${dir} <b>${price(be)}</b> by ${shortDate(O.exp)}`;
+  const { c, w, be, need, pWin, cost } = a, dir = c === (w > 0) ? 'above' : 'below', what = `${esc(O.t)} must ${need * (dir === 'above' ? 1 : -1) > 0 ? 'move' : 'stay'} ${dir} <b>${price(be)}</b> by ${shortDate(O.exp)}`;
   return `${w > 0 ? `You pay ${money(cost)}` : `You collect ${money(cost)}`}. To come out ahead at expiration, ${what}, ${need * (dir === 'above' ? 1 : -1) > 0 ? `${p1(need)} ${need > 0 ? 'higher' : 'lower'} than now` : `which leaves ${p1(need)} of room`}. The option’s own price puts the odds of that near <b>${p1(pWin, 0)}</b>.`;
 }
 function optCautions(a) {
@@ -126,7 +126,7 @@ function optCautions(a) {
   if (w < 0 && c) out.push(['bad', 'Without owning 100 shares per contract, your possible loss has no limit.']);
   if (w < 0 && !c) out.push(['bad', `If the stock collapses, you must buy ${100 * O.n} shares at ${price(O.k)}, which costs ${money(O.k * 100 * O.n)}.`]);
   if (ev.length) { const e = ev[0], after = calm && calm < v ? bs(O.type, O.s, O.k, Math.max(0, a.T - (daysTo(e.end) + 1) / 365), calm, a.r, a.q).price : null;
-    out.push([w > 0 ? 'bad' : 'good', `${esc(e.title)} (${shortDate(e.end)}) lands before it expires, so part of the price is a bet on that.${after != null ? ` If the stock ends up where it is now and volatility settles back to normal the next day, this contract drops from ${price(O.prem)} to about ${price(after)}.` : ''}`]); }
+    out.push([w > 0 ? 'bad' : 'good', `${esc(e.title)} (${shortDate(e.end)}) lands before it expires, so part of the price is a bet on that.${after != null ? ` If the stock is at the same price the day after and volatility is back to normal, this contract would be worth about ${price(after)}, down from ${price(O.prem)}. That includes the time that passes.` : ''}`]); }
   if (calm) { const r = v / calm; out.push(r > 1.25 ? [w > 0 ? 'bad' : 'good', `The option prices in swings ${p1(r - 1, 0)} bigger than the stock’s past year. ${w > 0 ? 'You are paying extra.' : 'You are paid extra for the risk.'}`] : r < .85 ? [w > 0 ? 'good' : 'bad', `The option prices in swings ${p1(1 - r, 0)} smaller than the stock’s past year, so it is on the cheap side.`] : ['ok', 'The option prices in swings about in line with the stock’s past year.']); }
   if (sp != null) out.push(sp > .15 ? ['bad', `The gap between bid and ask is ${p1(sp, 0)} of the price. Buying and selling right away would lose about ${money((O.ask - O.bid) * 100 * O.n)}. Use a limit order.`] : ['good', `The gap between bid and ask is ${p1(sp, 0)}, which is reasonable.`]);
   if (O.oi != null) out.push(O.oi < 100 ? ['bad', `Only ${O.oi} contracts are open at this strike, so it may be hard to sell.`] : ['good', `${O.oi.toLocaleString()} contracts are open at this strike.`]);
