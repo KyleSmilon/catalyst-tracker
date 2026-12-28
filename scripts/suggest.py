@@ -159,8 +159,20 @@ def dump(cfg):
     return "\n".join(s + ["}"]) + "\n"
 
 
+def fake(prompt, key, model):
+    a = json.loads(prompt[len(PROMPT):])
+    for x in a["sources"]:
+        print("TEST", a["company"]["ticker"], x["name"], x["date"], len(x["text"]), "chars", "| runway text:", re.findall(r"[^.]{0,60}fund (?:its |our )?oper[^.]{0,80}", x["text"])[:1])
+    if a["company"]["ticker"] != "EDIT":
+        return {"edits": []}
+    x = next(x for x in a["sources"] if "Results" in x["name"])
+    i = x["text"].index("$190.2 million")
+    return {"edits": [{"type": "cash", "set": {"statedRunway": "TEST ONLY"}, "sourceId": x["id"], "quote": x["text"][i:i + 60], "why": "This is a test of the approval step."}]}
+
+
 def main():
-    key = os.environ.get("ANTHROPIC_API_KEY")
+    u.ask_claude = fake
+    key = "test"
     if not key:
         print("No Anthropic key, so no suggestions")
         return
